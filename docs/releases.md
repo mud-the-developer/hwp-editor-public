@@ -31,6 +31,29 @@ $homeDir = "$env:LOCALAPPDATA\HWPReviewDelivery"
 
 `stopped`이면 `$homeDir\<커밋앞12자리>\state.json`, `failure.log`, 해당 단계 로그를 확인하세요. 재실행·강제 종료·이력 삭제는 자동으로 하지 않습니다. `published` 이후의 실패는 이미 공개된 릴리스를 취소하지 않으며 이전 Pages를 유지합니다. Pages만 실패했고 그 커밋이 여전히 공개 `main`이면 `gh workflow run docs.yml --ref main -f tag=<게시된태그> -f commit=<전체커밋> --repo mud-the-developer/hwp-editor-public`으로 **같은 공개 파일**을 재검증할 수 있습니다. 로그인 시 자동 시작을 끄려면 Windows 시작프로그램에서 위 바로가기를 비활성화하세요.
 
+## 게시된 버전의 새 PC 설치·실행 검사
+
+게시 전 운영 PC 검사와 별개로, [Published Windows recipient check](https://github.com/mud-the-developer/hwp-editor-public/actions/workflows/recipient.yml)는 **릴리스가 게시될 때마다** 사전 릴리스를 포함해 새 GitHub 호스팅 Windows x64 VM 한 대에서 실행합니다. 기존 릴리스는 Actions에서 **Run workflow → main → 게시 태그**로 한 번 요청합니다. 예: `v1.0.0-rc.5-build.f83ffb94805d`. `main`, `latest`, 임의 커밋이나 URL은 설치 입력이 아닙니다. 기존 푸시 CI·제작·한글 검수·Pages는 그대로입니다. 검사 실패는 게시를 취소하거나 다른 버전을 대신 시험하지 않습니다.
+
+**Actions 결과 읽기:** Summary의 `check`는 파일 검사이고 `install`은 실제 설치 시도입니다. `install_exit=5`와 `vcpp_x64=false`는 설치기가 외부 C++ 런타임에서 멈춘 것입니다. `requirements`의 `false`는 설치기가 누락을 실제 확인했다는 뜻이고 `null`은 확인하지 못했다는 뜻입니다. 무인 VM에는 Python·SDK나 앱 도구를 추가하지 않고, 준비 전용으로 같은 설치기를 딱 한 번 실행합니다. 사용자의 약관 동의·UAC가 필요한 항목을 대신 설치하지 않습니다. `normal_launch`, `synthetic_preview`, `managed_omp`, `normal_close`가 모두 `verified`인 경우에만 설치 후 정상 실행까지 통과입니다. `not_started`는 미실행입니다. 빨간 결과에서 **Re-run jobs**로 통과를 시도하지 마세요.
+
+**깨끗한 실제 Windows x64 PC 또는 새 VM에서 사람이 이어서 시험하려면:**
+
+1. HWPReview를 설치한 적 없는 시험 계정에서 로그인하세요. 운영 중인 PC·업무 문서·인증 계정은 사용하지 않습니다. Actions에서 시험할 태그와 검토된 **검사 워크플로 커밋**을 확인하고 공개 저장소에서 그 커밋의 소스 ZIP을 새 로컬 폴더에 풉니다. 과거 `rc.5` 배포 당시 소스에는 이 검사기가 없으므로 `rc.5` 태그의 소스 ZIP을 **검사 도구**로 쓰지 않습니다. 반면 설치할 **제품 ZIP**은 검사기가 지정한 태그에서 직접 받습니다.
+2. 열린 대화형 데스크톱에서 **64비트 Windows PowerShell 5.1**을 열고 방금 푼 검사기 소스 루트에서 아래 명령을 한 번 실행합니다. PowerShell 7, Python, 개발 SDK, Git, 관리자 셸은 검사기 전제조건이 아닙니다. 보안 정책이 실행을 막으면 끄지 말고 중단하세요.
+
+   ```powershell
+   powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\test_published_install.ps1 -Tag 'v1.0.0-rc.5-build.f83ffb94805d' -Attended
+   ```
+
+   위 실행 정책 옵션은 동봉된 설치 CMD처럼 해당 PowerShell 프로세스에만 적용되며 조직 정책을 무효화하거나 PC 설정을 변경하지 않습니다. 검토된 도구에만 사용하세요.
+
+3. 검사기는 공개 태그·커밋·체크섬·ZIP·EXE·설치 스크립트를 대조하고 실제 `Check`, `Install`을 순서대로 호출합니다. `-Attended`에서만 같은 설치기의 필수 도구 준비 창이 열릴 수 있습니다. 표시된 원문 고지·약관·변경 범위를 **직접** 확인하고 수락할 때만 진행합니다. 거절·취소·재부팅·실패 시 중단합니다. C++ 런타임이 없다면 해당 시도는 실패입니다. 사람이 [공식 x64 준비 안내](../packaging/AI-INSTALL.md)를 보고 별도 시험 PC를 준비할 수 있지만 이전 시도를 재개하거나 성공으로 바꾸지는 않습니다.
+4. 설치 성공 후에는 설치된 바로가기 대상인 동일 EXE로 새 무서명 빈 HWPX를 열어 WPF 미리보기, 앱 전용 OMP, 한 번의 정상 종료를 관찰합니다. 모델에 보내거나 한글을 실행하지 않습니다. 이 검사는 일반 설치의 파일·바로가기·등록 생성 경로를 사용하되 관찰기 소유권 확인을 위해 **시험 전용 경로**에 설치합니다. 기본 설치 위치나 업그레이드·제거를 검증한 것은 아닙니다.
+5. 끝에 표시되는 `summary.json`과 원시 로그는 PC 안에만 둡니다. 창이 떴는지·합성 문서가 보였는지·OMP가 대기했는지·정상 종료했는지를 직접 보았다면 각각 기록하세요. 공개 이슈에는 태그·공개 해시·단계·종료 코드·상태만 적고 개인 경로, 설치 영수증, 화면 캡처, 실제 문서, 계정명은 올리지 마세요. 자동 검사가 중단되면 다른 EXE나 바로가기 재실행으로 결과를 대체하지 않습니다.
+
+유지관리자: [영문 검사 계약과 수동 요청 명령](recipient-ops.md)
+
 ## 정확한 소스에서 새로 제작
 
 공개 소스 URL·문서·고지가 변경되면 공개 commit에서 새 후보를 제작해야 합니다. 다른 소스의 기존 EXE나 raw 키트를 새 source ZIP과 묶지 않습니다. source ZIP은 빌더 allowlist의 정확한 바이트와 `SOURCE-MANIFEST.json`을 포함하고 실제 후보·공개 commit에 대응해야 합니다. 소스 입력과 EXE는 배포 정제 과정에서 수정하지 않습니다.

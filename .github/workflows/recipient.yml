@@ -1,0 +1,45 @@
+name: Published Windows recipient check
+run-name: Recipient · ${{ inputs.tag || github.event.release.tag_name }}
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact published build tag (not a branch, commit or URL)
+        required: true
+        type: string
+        default: v1.0.0-rc.5-build.f83ffb94805d
+permissions:
+  contents: read
+jobs:
+  recipient:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      # No default-branch tip is executed. Fetch public history anonymously, then
+      # use only the event SHA after confirming it belongs to canonical main.
+      - name: Bind reviewed harness to event on one stock Windows VM
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'mud-the-developer/hwp-editor-public' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+              $env:GITHUB_SHA -cnotmatch '\A[0-9a-f]{40}\z' -or
+              $env:RELEASE_TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?-build\.[0-9a-f]{12}\z') { throw 'Unsupported runner, event attempt or release tag' }
+          if (!(($env:GITHUB_EVENT_NAME -ceq 'workflow_dispatch' -and $env:GITHUB_REF -ceq 'refs/heads/main') -or
+                ($env:GITHUB_EVENT_NAME -ceq 'release' -and $env:GITHUB_REF -ceq "refs/tags/$env:RELEASE_TAG"))) { throw 'Untrusted workflow ref' }
+          function Git { & git.exe @args *> $null; if ($LASTEXITCODE) { throw 'Public main ancestry/checkout failed' } }
+          Git init --quiet
+          Git fetch --quiet --no-tags https://github.com/mud-the-developer/hwp-editor-public.git +refs/heads/main:refs/remotes/public/main
+          Git merge-base --is-ancestor $env:GITHUB_SHA refs/remotes/public/main
+          Git checkout --quiet --detach $env:GITHUB_SHA
+      - name: Receive exact release and exercise shipped installer and normal GUI
+        run: |
+          & .\scripts\test_published_install.ps1 -Tag $env:RELEASE_TAG
+          exit $LASTEXITCODE
