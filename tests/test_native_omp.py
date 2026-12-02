@@ -214,6 +214,14 @@ class NativeOmpTests(unittest.TestCase):
         for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "TEMP", "TMP"):
             self.assertTrue(Path(launch["environment"][key]).is_relative_to(private))
         self.assertTrue(Path(launch["bridge"]["extension_path"]).is_relative_to(launch_root))
+        tool = launch_root / "omp-hwpx-edit.mjs"
+        prompt = launch_root / "omp-system-prompt.md"
+        self.assertEqual(args[-6:], ["--extension", launch["bridge"]["extension_path"],
+                                     "--extension", str(tool), "--append-system-prompt", str(prompt)])
+        self.assertEqual(launch["contract"], "hwp-native-omp-launch-v8")
+        self.assertEqual(tool.read_bytes(), omp.HWPX_TOOL_SOURCE.read_bytes())
+        self.assertEqual(launch["hwpx_tool_sha256"], hashlib.sha256(tool.read_bytes()).hexdigest())
+        self.assertEqual(prompt.read_bytes(), (omp.PROJECT_GUIDANCE + omp.HWPX_GUIDANCE).encode())
         after = {p.relative_to(workspace): p.read_bytes() for p in workspace.rglob("*") if p.is_file()}
         self.assertEqual({key: after[key] for key in before}, before)
         self.assertEqual(set(workspace.iterdir()), {original, workspace / "HWPReview.md"})
@@ -240,6 +248,7 @@ class NativeOmpTests(unittest.TestCase):
         self.assertEqual(guide.read_bytes(), user_bytes)
         self.assertEqual(guide.stat().st_ino, identity)
         self.assertNotEqual(first["launch_id"], second["launch_id"])
+        self.assertEqual(Path(second["arguments"][-1]).read_bytes(), user_bytes + omp.HWPX_GUIDANCE.encode())
 
     def test_existing_project_guidance_is_preserved_on_first_prepare(self):
         workspace = self.root / "selected"
@@ -247,8 +256,31 @@ class NativeOmpTests(unittest.TestCase):
         guide = workspace / "HWPReview.md"
         contents = b"# Existing\r\nUser-owned markdown.\r\n"
         guide.write_bytes(contents)
-        self.helper.prepare(workspace=workspace)
+        launch = self.helper.prepare(workspace=workspace)
         self.assertEqual(guide.read_bytes(), contents)
+        self.assertEqual(Path(launch["arguments"][-1]).read_bytes(), contents + omp.HWPX_GUIDANCE.encode())
+
+    @unittest.skipUnless(os.name == "nt", "Windows venv executable pairing")
+    def test_source_tool_uses_host_python_pair_not_path_override(self):
+        runtime = self.root / "한글 & ! %"
+        runtime.mkdir()
+        executable = runtime / "python.exe"
+        executable.write_bytes(b"inert source console Python")
+        with patch.object(sys, "executable", str(runtime / "pythonw.exe")), patch.dict(
+            os.environ, {"HWP_REVIEW_HWPX_ARGV": '["foreign.exe"]'}
+        ):
+            launch = self.helper.prepare()
+            self.assertEqual(os.environ["HWP_REVIEW_HWPX_ARGV"], '["foreign.exe"]')
+        command = json.loads(launch["environment"]["HWP_REVIEW_HWPX_ARGV"])
+        self.assertEqual(command, [str(executable), "-E", "-s", "-B", "-X", "utf8",
+                                   str(omp.resource_root() / "scripts/hwp_desktop.py")])
+
+    def test_frozen_tool_uses_running_application_image(self):
+        executable = self.root / "검토 앱 & ! %.exe"
+        executable.write_bytes(b"inert frozen application")
+        with patch.object(sys, "executable", str(executable)), patch.object(omp, "frozen", return_value=True):
+            launch = self.helper.prepare()
+        self.assertEqual(json.loads(launch["environment"]["HWP_REVIEW_HWPX_ARGV"]), [str(executable)])
 
     def test_linked_project_guidance_is_rejected_without_changing_target(self):
         workspace = self.root / "selected"
@@ -323,6 +355,14 @@ class NativeOmpTests(unittest.TestCase):
         with patch.object(omp, "BRIDGE_SOURCE", asset), self.assertRaises(ValueError):
             self.helper.prepare()
         self.assertTrue(Path(first["session_directory"]).is_dir())
+
+    def test_edit_extension_bytes_are_part_of_launch_identity(self):
+        first = self.prepare()
+        self.helper.release(first["launch_id"])
+        changed = self.root / "changed-application-tool.mjs"
+        changed.write_bytes(b"export default function changed() {}")
+        with patch.object(omp, "HWPX_TOOL_SOURCE", changed), self.assertRaises(ValueError):
+            self.helper.prepare()
 
     def test_bridge_source_link_and_empty_asset_are_rejected_before_launch(self):
         asset = self.root / "untrusted-bridge.mjs"

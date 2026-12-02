@@ -4,12 +4,12 @@ HWP Editor는 Windows에서 한글 문서의 저장본을 미리보고 이전 �
 
 소스 코드·문서·이슈·수정 제안은 [이 공개 저장소](https://github.com/mud-the-developer/hwp-editor-public)에서 관리합니다.
 
-[Windows x64 사전 릴리스 받기](https://github.com/mud-the-developer/hwp-editor-public/releases/tag/v1.0.0-rc.5-build.f83ffb94805d) · [저장소 설치 안내](docs/desktop-app.md#이-키트로-설치하기) · [문서 지도](docs/README.md) · [웹 설치 설명서](https://mud-the-developer.github.io/hwp-editor-public/docs/installation/)
+[Windows x64 사전 릴리스 받기](https://github.com/mud-the-developer/hwp-editor-public/releases) · [저장소 설치 안내](docs/desktop-app.md#이-키트로-설치하기) · [문서 지도](docs/README.md) · [웹 설치 설명서](https://mud-the-developer.github.io/hwp-editor-public/docs/installation/)
 
 ## Windows에 설치하기
 
 1. Windows 10/11 x64에 **Microsoft Visual C++ v14 x64 런타임 14.51.36247.0 이상**이 있는지 확인하세요. 누락됐으면 [Microsoft 공식 배포처](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)에서 먼저 설치하세요.
-2. 위 릴리스의 **Assets**에서 `HWPReview-win-x64-1.0.0-rc.5.zip`과 `SHA256SUMS.txt`를 같은 폴더에 받으세요. PowerShell에서 아래 명령을 실행하고, 나온 해시가 체크섬 파일의 같은 ZIP 이름 옆 값과 일치할 때만 계속하세요.
+2. 설치할 빌드 태그의 **Assets**에서 Windows ZIP(`HWPReview-win-x64-1.0.0-rc.5.zip`)과 `SHA256SUMS.txt`를 같은 폴더에 받으세요. PowerShell에서 아래 명령을 실행하고, 나온 해시가 체크섬 파일의 같은 ZIP 이름 옆 값과 일치할 때만 계속하세요.
 
    ```powershell
    Get-FileHash .\HWPReview-win-x64-1.0.0-rc.5.zip -Algorithm SHA256
@@ -31,6 +31,10 @@ HWP Editor는 Windows에서 한글 문서의 저장본을 미리보고 이전 �
 암호·배포 보호·전자서명 HWP는 열지 않습니다. 한글에서 최종 쪽맞춤을 확인하거나 [기존 HWP 도구로 수정안을 승인·적용](docs/user-guide.md#기존-hwp-도구)하는 일은 미리보기와 별개입니다.
 
 AI를 사용할 때만 오른쪽 OMP에서 `/login`과 `/model`을 실행하세요. 문단을 더블클릭하면 위치와 발췌를 붙여 넣을 뿐 모델에 보내지는 않습니다. 셸은 Windows 계정 권한으로 실행되므로 작업 폴더 밖의 파일도 읽거나 쓸 수 있습니다.
+
+## 한글 없이 HWPX 본문 편집하기
+
+이 소스의 OMP는 `hwpx_edit`로 일반 본문의 고유한 한 줄 문구를 바꿉니다. 지원하지 않는 문서에서는 한글을 대신 열지 않습니다. [명령줄 사용법과 제한](docs/user-guide.md#명령줄에서-직접-편집)을 확인하세요. 이전 설치 키트 `v1.0.0-rc.5-build.f83ffb94805d`에는 이 명령이 없습니다. 설치본은 제품 버전뿐 아니라 빌드 태그를 구분하세요.
 
 ## 소스 실행과 기여
 
