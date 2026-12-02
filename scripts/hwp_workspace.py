@@ -3,6 +3,7 @@
 Inspired by Paperless-ngx/Paperdesk/Okular workflows; NO borrowed source/assets.
 Library presence != integrity/approval. No watcher, history DB, Native or cleanup.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -13,6 +14,7 @@ import os
 import re
 import secrets
 import stat
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -518,15 +520,38 @@ def _live_history_dir(workspace_root, relative_path):
     return _ensure_directory(workspace_root / ".hwpreview" / "history" / key)
 
 
+@contextmanager
+def _staged_bytes(parent, raw):
+    stream = tempfile.NamedTemporaryFile(dir=parent, prefix=".hwpx-", suffix=".tmp", delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        yield temp
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _publish_fresh(temp, dest):
+    # Windows rename fails on an existing target; POSIX rename would clobber.
+    if os.name == "nt":
+        os.rename(temp, dest)
+    else:
+        os.link(temp, dest)
+
+
 def _ensure_original_backup(workspace_root, raw, sha256, suffix):
     """Never overwrite a content-addressed original."""
     originals = _live_originals_dir(workspace_root)
     target = originals / f"{sha256}{suffix}"
-    try:
-        with target.open("xb") as stream:
-            stream.write(raw)
-    except FileExistsError:
-        pass
+    if not os.path.lexists(target):
+        with _staged_bytes(originals, raw) as temp:
+            try:
+                _publish_fresh(temp, target)
+            except FileExistsError:
+                pass
     _verify_snapshot(target, sha256)
     return target
 
@@ -625,6 +650,209 @@ def _append_checkpoint(workspace_root, history_dir, index_data, raw, sha256, *, 
 def _verify_snapshot(path, expected):
     if hashlib.sha256(projects._capture(path, MAX_HWPX_BYTES)).hexdigest() != expected:
         raise ValueError("체크포인트 파일의 SHA-256 검증에 실패했습니다.")
+
+
+def _plain_body_run(section, path):
+    """Direct body text only; section/column setup carries no editable text."""
+    hp = review.HP
+    if len(path) != 3:
+        return False
+    paragraph = section[path[0]]
+    if paragraph.tag != hp + "p" or paragraph[path[1]].tag != hp + "run":
+        return False
+    for child in paragraph:
+        if child.tag == hp + "linesegarray":
+            continue
+        if child.tag != hp + "run":
+            return False
+        for inline in child:
+            if inline.tag == hp + "secPr":
+                continue
+            if inline.tag == hp + "ctrl" and len(inline) == 1 and inline[0].tag == hp + "colPr":
+                continue
+            if inline.tag != hp + "t" or len(inline):
+                return False
+    return True
+
+
+def _unique_body_edit(raw, find, replacement):
+    if find == replacement or not all(review.single_line_xml_text(s) for s in (find, replacement)):
+        raise ValueError("서로 다른 한 줄 문구를 입력하세요(최대 20,000자).")
+    parts = review.archive(io.BytesIO(raw))
+    sections = review.body_sections(parts)
+    if "Contents/header.xml" not in parts:
+        raise ValueError("문서 서식 헤더가 없습니다.")
+    locked_styles = set()
+    for name, blob in parts.items():
+        if not name.lower().endswith((".xml", ".hpf", ".rdf")):
+            continue
+        if b"\x00" in blob:
+            raise ValueError("지원하지 않는 XML 인코딩입니다.")
+        root = review.xml_root(blob)
+        if name == "Contents/header.xml":
+            locked_styles = {node.get("id") for node in root.iter("{http://www.hancom.co.kr/hwpml/2011/head}style")
+                             if node.get("lockForm", "0").lower() not in ("0", "false")}
+        if any(element.tag.startswith(("{http://www.w3.org/2000/09/xmldsig#}",
+                                       "{http://www.w3.org/2001/04/xmlenc#}"))
+               for element in root.iter()):
+            raise ValueError("서명 또는 암호화된 HWPX는 편집하지 않습니다.")
+    selected = None
+    for part in sections:
+        section = review.xml_root(parts[part])
+        if section.tag != "{http://www.hancom.co.kr/hwpml/2011/section}sec":
+            raise ValueError("지원하지 않는 본문 구역입니다.")
+        # Keep paragraph boundaries. A second occurrence, even across runs or
+        # in a table, is not permission to choose the first editable one.
+        fields, depth = set(), 0
+        for element in section.iter():
+            if element.tag == review.HP + "fieldBegin":
+                depth += 1
+            elif element.tag == review.HP + "fieldEnd":
+                depth -= 1
+                if depth < 0:
+                    raise ValueError("필드 경계를 확인할 수 없습니다.")
+            elif depth and element.tag == review.HP + "t":
+                fields.add(element)
+        if depth:
+            raise ValueError("필드 경계를 확인할 수 없습니다.")
+        paragraphs = {}
+        for anchor in review.text_nodes(part, parts[part]):
+            node, paragraph = section, None
+            for index in anchor["path"]:
+                node = node[index]
+                if node.tag == review.HP + "p":
+                    paragraph = node
+            protected = node in fields or paragraph is not None and paragraph.get("styleIDRef") in locked_styles
+            paragraphs.setdefault(paragraph, []).append((anchor, "".join(node.itertext()), protected))
+        for runs in paragraphs.values():
+            offset = 0
+            if find:
+                text = "".join(value for _, value, _ in runs)
+                hit = text.find(find)
+                if hit < 0:
+                    continue
+                if selected is not None or text.find(find, hit + 1) >= 0:
+                    raise ValueError("같은 문구가 여러 곳에 있습니다. 앞뒤를 포함한 고유 문구를 지정하세요.")
+            else:
+                hit = -1
+            for anchor, value, protected in runs:
+                path = anchor["path"]
+                if find:
+                    start = offset
+                    offset += len(value)
+                    if not start <= hit < offset:
+                        continue
+                    if hit + len(find) > offset:
+                        raise ValueError("여러 텍스트 요소에 걸친 문구는 편집하지 않습니다.")
+                elif value or not path or not 0 < path[0] < len(section) - 1:
+                    # Blank-form contract: first/last boundary paragraphs are
+                    # never implicit insertion points. No paragraph is created.
+                    continue
+                lexical = review.TEXT.fullmatch(anchor["raw"])
+                if (protected or not anchor["simple"] or not _plain_body_run(section, path)
+                        or lexical is None or b"<" in (lexical.group("body") or b"")):
+                    if not find:
+                        continue
+                    raise ValueError("표·개체·필드·복합 텍스트 내부는 일반 본문 편집 대상이 아닙니다.")
+                if selected is not None:
+                    raise ValueError("편집 가능한 빈 본문 위치가 여러 곳입니다.")
+                new = value.replace(find, replacement, 1) if find else replacement
+                if not review.single_line_xml_text(new):
+                    raise ValueError("편집 결과는 최대 20,000자의 한 줄 XML 본문이어야 합니다.")
+                selected = {"anchor_id": anchor["anchor_id"], "old_text": value, "new_text": new}
+    if selected is None:
+        raise ValueError("일치하는 문구 또는 편집 가능한 빈 본문 위치가 없습니다.")
+    return [selected]
+
+
+@contextmanager
+def _edit_reservation(source):
+    # Serialize CLI compare/publish pairs without taking the WPF reader's
+    # history index hostage. Windows releases the reservation even on exit.
+    key = hashlib.sha256(os.path.normcase(source.name).encode("utf-8")).hexdigest()
+    reservation = source.parent / f".hwpx-edit-{key}.lock"
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_TEMPORARY", 0)
+    try:
+        fd = os.open(reservation, flags, 0o600)
+    except FileExistsError as error:
+        raise ValueError("다른 편집이 진행 중이어서 저장하지 않았습니다.") from error
+    try:
+        yield
+    finally:
+        os.close(fd)
+        if os.name != "nt":
+            reservation.unlink()
+
+
+def _edit_path(root, path, *, new=False):
+    _, doc = _require_editable_live_path(root, root / path, new=new)
+    if any(parent.name.casefold() == "_review" or os.path.lexists(parent / review.APPLY_LOCK)
+           or (os.path.lexists(parent / "manifest.json") and os.path.lexists(parent / "baseline.hwpx"))
+           for parent in doc.parents):
+        raise ValueError("기존 검토 작업의 자료는 일반 문서 편집 대상으로 사용할 수 없습니다.")
+    return doc
+
+
+def _zip_semantics(source, candidate):
+    def members(package):
+        return [(item.orig_filename, item.filename, item.compress_type, item.date_time, item.comment,
+                 item.extra, item.internal_attr, item.external_attr, item.create_system)
+                for item in package.infolist()]
+
+    with zipfile.ZipFile(source) as before, zipfile.ZipFile(candidate) as after:
+        if before.comment != after.comment or members(before) != members(after):
+            raise ValueError("원본 ZIP 구성·항목 속성을 그대로 보존할 수 없습니다.")
+
+
+def edit_live_phrase(workspace_root, source, find, replacement, *, output=None):
+    """One exact ordinary working-file edit; never open an authoring application."""
+    from hwp_setup import _locked_read
+
+    root = work_folder(workspace_root)
+    doc = _edit_path(root, source)
+    dest = doc if output is None else _edit_path(root, output, new=True)
+    captured = doc.stat()
+    raw, source_sha = _read_live_document(doc)
+    edits = _unique_body_edit(raw, find, replacement)
+    before = io.BytesIO(raw)
+    candidate = io.BytesIO()
+    review.patch_hwpx(before, candidate, edits)
+    blob = candidate.getvalue()
+    sha = validate_hwpx_bytes(blob)
+    review.structural_gate(before, candidate, edits)
+    _zip_semantics(before, candidate)
+    with _edit_reservation(doc):
+        with _staged_bytes(dest.parent, blob) as temp:
+            _edit_path(root, dest, new=output is not None)
+            _edit_path(root, doc)
+            # The write and the watcher must never race to publish separate
+            # post-edit indexes. Seed only pre-edit history before file publication.
+            with _locked_read(doc) as current:
+                current_info = os.fstat(current.fileno())
+                if (not os.path.samestat(captured, current_info)
+                        or captured.st_mtime_ns != current_info.st_mtime_ns
+                        or current_info.st_size != len(raw)
+                        or hashlib.file_digest(current, "sha256").hexdigest() != source_sha):
+                    raise ValueError("편집 중 원본이 바뀌어 저장하지 않았습니다.")
+                relative = doc.relative_to(root).as_posix()
+                history = _live_history_dir(root, relative)
+                index = _load_history_index(history, relative)
+                if index["original_sha256"]:
+                    _verify_snapshot(Path(index["original_path"]), index["original_sha256"])
+                _append_checkpoint(root, history, index, raw, source_sha,
+                                   reason="auto" if index["checkpoints"] else "initial")
+                _verify_snapshot(temp, sha)
+                if os.name != "nt":
+                    # POSIX has no Windows deny-write/delete sharing reservation.
+                    if projects._capture(doc, MAX_HWPX_BYTES) != raw:
+                        raise ValueError("저장 직전에 원본이 바뀌었습니다.")
+                if output is not None:
+                    _publish_fresh(temp, dest)
+            if output is None:
+                # Windows disallows replacement until the deny-write/delete
+                # handle closes. Do not reopen, truncate or retry on contention.
+                os.replace(temp, doc)
+    return {"path": str(dest), "sha256": sha, "source_sha256": source_sha}
 
 
 def open_live_document(workspace_root, path):

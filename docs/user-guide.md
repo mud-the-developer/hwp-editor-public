@@ -15,6 +15,39 @@ AI를 사용할 때만 오른쪽에서 `/login`과 `/model`을 사용합니다. 
 
 폴더를 전환할 때는 기존 세션이 유휴 상태이며 정상 종료됐는지 확인합니다. 요청 중단은 완료가 아니므로 작업이 끝나기 전에 창을 강제 종료하지 마세요.
 
+### 오프라인 HWPX 편집
+
+앱의 OMP에서는 `hwpx_edit`가 HWPX 본문 편집의 기본 도구입니다. 작업 파일과 찾을 한 줄 문구, 바꿀 문구를 지정하세요. 문구는 일반 본문의 한 서식 구간에 한 번만 나와야 합니다. 고유하게 비어 있는 내부 본문은 찾을 문구를 빈 문자열로 지정해 채울 수 있습니다. 별도 사본을 만들려면 기존 파일이 아닌 새 경로를 지정하세요.
+
+앱은 새 폴더와 기존 폴더 모두에 이 기본 안내를 적용하고, 기존 `HWPReview.md`의 내용은 바꾸지 않습니다. 도구가 꺼져 있거나, 문구가 여러 번 나오거나, 서식이 나뉘거나, 보호·서명 등으로 편집할 수 없으면 중단합니다. 셸이나 한글 자동화로 대신 수정하지 않습니다. **한글에서 열기**와 **기존 HWP 도구**는 사용자가 따로 선택합니다.
+
+파일 편집은 본문 이외의 항목을 변경하지 않습니다. 내장 미리보기 텍스트나 썸네일이 있으면 그대로 남을 수 있습니다. 왼쪽 WPF 미리보기는 편집한 본문을 렌더링합니다. 이 기능은 민감정보를 완전히 지우거나 한글 인쇄 배치를 검증하는 용도가 아닙니다.
+
+### 명령줄에서 직접 편집
+
+선택한 작업 폴더를 현재 경로로 삼아 `HWPReview.exe --hwpx-edit FILE --find OLD --replace NEW [--output NEWFILE]`를 실행할 수 있습니다. 개발 소스에서는 앱 준비에 쓰는 `.venv\Scripts\python.exe`와 `scripts\hwp_desktop.py`를 각각 절대 경로로 지정한 뒤 같은 인수를 전달합니다. 파일 편집 자체에는 한글이나 모델 로그인이 필요 없습니다.
+
+Windows 패키지는 콘솔 없이 실행되는 EXE입니다. 결과와 종료 상태를 읽으려면 PowerShell 7에서 다음처럼 각 인수를 따로 전달하고 출력과 오류를 리디렉션하세요. `--find=`는 비어 있는 내부 본문을 지정합니다.
+
+```powershell
+$start = [Diagnostics.ProcessStartInfo]::new('C:\경로\HWPReview.exe')
+$start.WorkingDirectory = (Get-Location).Path
+$start.UseShellExecute = $false
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+foreach ($arg in '--hwpx-edit=작업 문서.hwpx', '--find=이전 문구', '--replace=새 문구') {
+    $start.ArgumentList.Add($arg)
+}
+$proc = [Diagnostics.Process]::Start($start)
+$out = $proc.StandardOutput.ReadToEndAsync()
+$err = $proc.StandardError.ReadToEndAsync()
+$proc.WaitForExit()
+if ($proc.ExitCode -eq 0) { $out.GetAwaiter().GetResult() }
+else { throw "HWPX 편집 실패 ($($proc.ExitCode)): $($err.GetAwaiter().GetResult())" }
+```
+
+성공 결과에는 저장 경로, 저장 SHA-256, 편집 전 파일의 SHA-256이 들어 있습니다. 실패하면 원인을 확인하고 다른 실행기로 자동 우회하지 마세요.
+
 ## 기존 HWP 도구
 
 **… → OMP 정상 종료** 뒤 **… → 기존 HWP 도구**를 선택합니다. 소스에서는 `start-review.cmd`, 패키지에서는 `HWPReview.exe --legacy-desktop`으로도 열 수 있습니다. 브라우저를 열지 않습니다.

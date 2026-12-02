@@ -9,12 +9,76 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import http.client
+import json
 import os
 from pathlib import Path
 import queue
 import sys
 import threading
 import time
+
+_EDIT_USAGE = "--hwpx-edit FILE --find OLD --replace NEW [--output NEWFILE]"
+
+
+def _cli_line(text, *, error=False):
+    stream = sys.stderr if error else sys.stdout
+    if stream is not None:
+        print(text, file=stream, flush=True)
+    elif os.name == "nt":
+        # A --windowed executable can have Python streams set to None while
+        # CreateProcess supplied real inherited pipe/file handles. Borrow only.
+        import _winapi
+
+        handle = _winapi.GetStdHandle(-12 if error else -11)
+        if handle:
+            data = (text + "\n").encode("utf-8")
+            while data:
+                size, _ = _winapi.WriteFile(handle, data)
+                if not size:
+                    raise OSError("명령 결과를 기록할 수 없습니다.")
+                data = data[size:]
+
+
+class _EditParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(f"편집 인수를 확인하세요: {_EDIT_USAGE} ({message})")
+
+
+def _edit_cli(argv):
+    parser = _EditParser(usage="%(prog)s " + _EDIT_USAGE, allow_abbrev=False, add_help=False)
+    parser.add_argument("--hwpx-edit", type=Path, required=True)
+    parser.add_argument("--find", required=True)
+    parser.add_argument("--replace", required=True)
+    parser.add_argument("--output", type=Path)
+    if "--help" in argv or "-h" in argv:
+        _cli_line(_EDIT_USAGE + "\n현재 작업 폴더에서 고유한 한 줄 본문 문구 하나를 바꿉니다. "
+                  "--find= 는 고유한 빈 내부 본문 위치를 채웁니다. --output은 새 파일만 허용합니다.")
+        return 0
+    try:
+        args = parser.parse_args(argv)
+        from hwp_workspace import edit_live_phrase
+
+        result = edit_live_phrase(Path.cwd(), args.hwpx_edit, args.find, args.replace, output=args.output)
+    except Exception as exc:
+        _cli_line(json.dumps({"ok": False, "error": f"HWPX 편집 실패: {exc}"}), error=True)
+        return 1
+    _cli_line(json.dumps({"ok": True, **result}))
+    return 0
+
+
+# Dispatch edit arguments before importing Tk or any legacy UI. Mixed
+# invocations fail in the closed edit parser, never fall through to startup.
+if __name__ == "__main__" and any(
+    arg.partition("=")[0] in ("--hwpx-edit", "--find", "--replace", "--output") for arg in sys.argv[1:]
+):
+    try:
+        code = _edit_cli(sys.argv[1:])
+    except OSError:
+        # A disconnected result pipe is a failed invocation, not a reason
+        # for a windowed bootloader to display an unhandled-exception dialog.
+        code = 1
+    raise SystemExit(code)
+
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 from typing import TYPE_CHECKING
@@ -1097,7 +1161,7 @@ class DesktopApp:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="한글 없이 HWPX 본문 편집: " + _EDIT_USAGE)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--workspace",

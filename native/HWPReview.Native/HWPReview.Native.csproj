@@ -56,6 +56,7 @@
     <Content Include="..\Dependencies\WebView2\1.0.4314.35\NOTICE.txt" Link="Licenses\WebView2\NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\packaging\omp-runtime.json" Link="omp-runtime.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Bridge\omp-bridge.mjs" Link="bridge\omp-bridge.mjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Bridge\omp-hwpx-edit.mjs" Link="bridge\omp-hwpx-edit.mjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="TerminalAssets\index.html" Link="terminal\index.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="TerminalAssets\terminal.js" Link="terminal\terminal.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="TerminalAssets\terminal.css" Link="terminal\terminal.css" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
