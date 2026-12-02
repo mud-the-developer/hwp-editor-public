@@ -152,6 +152,22 @@ def _extract(zip_path, destination, kit_sha256, exe_sha256):
 def _interactive():
     """Read desktop identities only. Never switch, unlock or enumerate user windows."""
     from ctypes import wintypes
+    # OpenInputDesktop alone can return the desktop that would become active
+    # after reconnection. Query only this process's current session.
+    wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+    query = wts.WTSQuerySessionInformationW
+    query.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p),
+                      ctypes.POINTER(wintypes.DWORD))
+    wts.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+    data, size = ctypes.c_void_p(), wintypes.DWORD()
+    if not query(None, 0xffffffff, 8, ctypes.byref(data), ctypes.byref(size)):  # WTSConnectState
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if (size.value != ctypes.sizeof(ctypes.c_int) or not data.value or
+                ctypes.cast(data, ctypes.POINTER(ctypes.c_int))[0] != 0):  # WTSActive
+            raise OSError("An active signed-in Windows session is required")
+    finally:
+        wts.WTSFreeMemory(data)
     ui = ctypes.WinDLL("user32", use_last_error=True)
     ui.OpenInputDesktop.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     ui.OpenInputDesktop.restype = wintypes.HANDLE
