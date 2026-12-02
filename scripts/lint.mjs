@@ -43,7 +43,7 @@ export async function lint() {
     'eslint.config.mjs',
     'scripts/**/*.mjs',
     'tests/**/*.mjs',
-    'native/HWPReview.Native/Bridge/omp-bridge.mjs',
+    'native/HWPReview.Native/Bridge/*.mjs',
     'native/HWPReview.Native/TerminalAssets/terminal.js',
     'native/HWPReview.Native/ViewerAssets/*.js',
   ]);

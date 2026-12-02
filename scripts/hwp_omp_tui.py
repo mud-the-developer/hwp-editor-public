@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import stat
+import sys
 
 from hwp_resources import frozen, resource_root
 
@@ -20,7 +22,9 @@ RUNTIME_MANIFEST = resource_root() / ("native-ui/omp-runtime.json" if frozen() e
 RUNTIME_MANIFEST_SHA256 = "5854c2025979e2a1c1ffb6aab0a8340a17385a52ff14d7965fc596809856193a"
 BRIDGE_SOURCE = resource_root() / ("native-ui/bridge/omp-bridge.mjs" if frozen()
                                   else "native/HWPReview.Native/Bridge/omp-bridge.mjs")
-BRIDGE_LIMIT = 1024 * 1024
+HWPX_TOOL_SOURCE = resource_root() / ("native-ui/bridge/omp-hwpx-edit.mjs" if frozen()
+                                     else "native/HWPReview.Native/Bridge/omp-hwpx-edit.mjs")
+EXTENSION_LIMIT = 1024 * 1024
 CLI_ROOT = "install/global/node_modules/@oh-my-pi/pi-coding-agent"
 NATIVES_ROOT = "install/global/node_modules/@oh-my-pi/pi-natives"
 LEAF_ROOT = "install/global/node_modules/@oh-my-pi/pi-natives-win32-x64"
@@ -55,6 +59,20 @@ PROJECT_GUIDANCE = """# HWPReview 작업 안내
 `example/`·`.hwpreview/`·기준 원본(`baseline.hwpx` 등)은 보호 경로이므로 직접 덮어쓰지 마세요.
 원본 문서의 서식·표 구조·양식·연결된 리소스를 최대한 보존하세요.
 이 파일은 사용자가 편집할 수 있는 작업 안내이며 OS 보안 경계가 아닙니다.
+"""
+HWPX_GUIDANCE = """
+
+---
+
+# HWPReview 기본 HWPX 편집
+
+위 작업 폴더 안내와 별도로, 요청받은 `.hwpx` 본문 편집에는 앱 도구 `hwpx_edit`를 먼저 사용하세요.
+`file`에 작업 파일, `find`에 고유한 한 줄 본문 문구, `replace`에 바꿀 문구를 넣습니다.
+`find`가 빈 문자열이면 고유하게 비어 있는 내부 본문 위치만 채울 수 있습니다.
+별도 사본을 만들려면 기존 파일이 아닌 새 경로를 `output`에 지정하세요.
+도구가 없거나 작업이 지원되지 않거나 결과를 확인할 수 없으면 중단하고 이유를 알리세요.
+자동 재시도하거나 셸·ZIP/XML 직접 수정, 한글·COM·pyhwpx로 우회하지 마세요.
+한글에서 열기와 기존 HWP 도구는 사용자가 따로 선택하는 작업입니다.
 """
 FOREIGN_KEYS = frozenset(("parentSession", "parentSessionId", "parentSessionPath",
                           "previousSessionFiles", "sessionFile", "sessionPath",
@@ -387,20 +405,42 @@ def _runtime(executable, home):
     return {"contract": "hwp-native-omp-runtime-v1", "bun_root": str(bun_root),
             "manifest_sha256": manifest_digest, "files": files, "native_candidates": candidates}
 
-def _bridge_bytes():
-    """Read the exact app asset; native retains source/copy read-only reservations."""
-    before = _regular(BRIDGE_SOURCE, BRIDGE_LIMIT)
-    with _open_installed(BRIDGE_SOURCE) as stream:
+def _extension_bytes(path):
+    """Read the exact app asset; native holds the source and launch copy."""
+    before = _regular(path, EXTENSION_LIMIT)
+    with _open_installed(path) as stream:
         opened = os.fstat(stream.fileno())
         if ((opened.st_dev, opened.st_ino, opened.st_size)
                 != (before.st_dev, before.st_ino, before.st_size)
                 or not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
                 or getattr(opened, "st_file_attributes", 0) & 0x400):
-            raise ValueError("OMP 앱 브리지 파일의 소유 경로가 바뀌었습니다.")
-        raw = stream.read(BRIDGE_LIMIT + 1)
-    if not raw or len(raw) > BRIDGE_LIMIT:
-        raise ValueError("OMP 앱 브리지 파일 크기를 확인하세요.")
+            raise ValueError("OMP 앱 확장 파일의 소유 경로가 바뀌었습니다.")
+        raw = stream.read(EXTENSION_LIMIT + 1)
+    if not raw or len(raw) > EXTENSION_LIMIT:
+        raise ValueError("OMP 앱 확장 파일 크기를 확인하세요.")
     return raw
+
+
+def _hwpx_command():
+    executable = _unlinked(sys.executable if os.name == "nt" else Path(sys.executable).resolve(strict=True))
+    if frozen():
+        command = [str(executable)]
+    else:
+        if os.name == "nt":
+            executable = executable.with_name("python.exe")
+        script = _unlinked(resource_root() / "scripts/hwp_desktop.py")
+        _regular(script)
+        command = [str(executable), "-E", "-s", "-B", "-X", "utf8", str(script)]
+    _regular(executable)
+    return command
+
+
+def _stage_extension(launch_root, name, raw):
+    path = launch_root / name
+    with path.open("xb") as stream:
+        stream.write(raw)
+    _regular(path, EXTENSION_LIMIT)
+    return path
 
 
 
@@ -425,7 +465,7 @@ class OmpTui:
         self.launch = None
         self.runtime_sha256 = None
 
-    def _identity(self, runtime, bridge_sha256):
+    def _identity(self, runtime, bridge_sha256, tool_sha256, hwpx_command):
         digest = runtime["files"][0]["sha256"]
         # The host supplies the verified source/frozen identity. A PYZ module
         # does not have a readable __file__ in a packaged executable.
@@ -435,6 +475,7 @@ class OmpTui:
                         "runtime": {key: runtime[key] for key in
                                     ("contract", "bun_root", "manifest_sha256", "files")},
                         "bridge_sha256": bridge_sha256,
+                        "hwpx_tool_sha256": tool_sha256, "hwpx_command": hwpx_command,
                         "app_root": str(self.root)})
 
     def prepare(self, *, workspace=None):
@@ -452,9 +493,12 @@ class OmpTui:
                    for blocked in (private, installed)):
                 raise ValueError("OMP 전용 저장소와 실행 파일 밖의 작업 폴더를 선택하세요.")
         runtime = _runtime(self.executable, self.root / "home")
-        bridge_bytes = _bridge_bytes()
+        bridge_bytes = _extension_bytes(BRIDGE_SOURCE)
+        tool_bytes = _extension_bytes(HWPX_TOOL_SOURCE)
         bridge_sha256 = hashlib.sha256(bridge_bytes).hexdigest()
-        identity = self._identity(runtime, bridge_sha256)
+        tool_sha256 = hashlib.sha256(tool_bytes).hexdigest()
+        hwpx_command = _hwpx_command()
+        identity = self._identity(runtime, bridge_sha256, tool_sha256, hwpx_command)
         if self.runtime_sha256 is not None and identity != self.runtime_sha256:
             raise ValueError("OMP 실행 파일·소스가 바뀌었습니다. 기존 작업을 보존하고 새 앱에서 시작하세요.")
         self.runtime_sha256 = identity
@@ -475,10 +519,12 @@ class OmpTui:
         except FileExistsError:
             pass
         _regular(guidance)
-        extension = launch_root / "omp-bridge.mjs"
-        with extension.open("xb") as stream:
-            stream.write(bridge_bytes)
-        _regular(extension, BRIDGE_LIMIT)
+        prompt = launch_root / "omp-system-prompt.md"
+        with _open_read(guidance) as project, prompt.open("xb") as stream:
+            shutil.copyfileobj(project, stream)
+            stream.write(HWPX_GUIDANCE.encode("utf-8"))
+        extension = _stage_extension(launch_root, "omp-bridge.mjs", bridge_bytes)
+        tool = _stage_extension(launch_root, "omp-hwpx-edit.mjs", tool_bytes)
         pipe_name = "HwpReview.Omp." + identifier
         token = secrets.token_hex(32)
         environment = dict(os.environ)
@@ -499,12 +545,13 @@ class OmpTui:
             "BUN_INSTALL_GLOBAL_DIR": str(self.executable.parent.parent / "install/global"),
             "HWP_OMP_PIPE": "\\\\.\\pipe\\" + pipe_name,
             "HWP_OMP_TOKEN": token, "HWP_OMP_LAUNCH_ID": identifier,
+            "HWP_REVIEW_HWPX_ARGV": json.dumps(hwpx_command, ensure_ascii=False),
         })
         arguments = ["--profile", PROFILE, "--cwd", str(workspace), "--session-dir", str(sessions),
-                     "--extension", str(extension),
-                     "--append-system-prompt", str(guidance)]
+                     "--extension", str(extension), "--extension", str(tool),
+                     "--append-system-prompt", str(prompt)]
         self.launch = {
-            "contract": "hwp-native-omp-launch-v7", "launch_id": identifier,
+            "contract": "hwp-native-omp-launch-v8", "launch_id": identifier,
             "launch_directory": str(launch_root),
             "executable": str(self.executable), "executable_sha256": LAUNCHER_SHA256,
             "arguments": arguments, "environment": environment, "working_directory": str(workspace),
@@ -513,6 +560,7 @@ class OmpTui:
             "runtime_sha256": _digest({"runtime": identity, "launch_id": identifier,
                                        "working_directory": str(workspace)}),
             "runtime": runtime,
+            "hwpx_tool_sha256": tool_sha256,
             "bridge": {"pipe_name": pipe_name, "token": token,
                        "extension_path": str(extension), "extension_sha256": bridge_sha256},
         }

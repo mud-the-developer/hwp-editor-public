@@ -61,6 +61,7 @@ COPIED_PAYLOAD_SOURCES = {
     "Licenses/WebView2/NOTICE.txt": WEBVIEW_SOURCE + "NOTICE.txt",
     "omp-runtime.json": "packaging/omp-runtime.json",
     "bridge/omp-bridge.mjs": "native/HWPReview.Native/Bridge/omp-bridge.mjs",
+    "bridge/omp-hwpx-edit.mjs": "native/HWPReview.Native/Bridge/omp-hwpx-edit.mjs",
     **{"terminal/" + name: TERMINAL_SOURCE + name for name in TERMINAL_FILES},
     "hwpx-renderer-dependencies.json": "packaging/hwpx-renderer-dependencies.json",
     **{"viewer/" + name: RENDERER_SOURCE + name for name in RENDERER_FILES},

@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import secrets
 import subprocess
@@ -254,6 +254,41 @@ def xml_root(raw: bytes) -> ET.Element:
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
         raise ValueError("DTD/entity declarations are not supported")
     return ET.fromstring(raw)
+
+
+def body_sections(parts: dict[str, bytes]) -> list[str]:
+    """Admit an unsigned HWPX with an unambiguous, complete body spine."""
+    if parts.get("mimetype") != b"application/hwp+zip":
+        raise ValueError("HWPX 자료의 패키지 형식을 확인하세요.")
+    if any("signat" in name.lower() or "encrypt" in name.lower() for name in parts):
+        raise ValueError("서명 또는 암호화된 HWPX 자료는 지원하지 않습니다.")
+    package = xml_root(parts["Contents/content.hpf"])
+    opf = "{http://www.idpf.org/2007/opf/}"
+    manifest, spine = package.find(opf + "manifest"), package.find(opf + "spine")
+    if manifest is None or spine is None:
+        raise ValueError("HWPX 자료의 본문 순서를 확인할 수 없습니다.")
+    items = {}
+    for item in manifest:
+        identifier, href = item.get("id"), item.get("href", "")
+        if not identifier or identifier in items:
+            raise ValueError("HWPX 자료의 본문 항목이 중복되었거나 누락되었습니다.")
+        relative = PurePosixPath(href)
+        items[identifier] = href if href in parts else str(PurePosixPath("Contents") / relative)
+    sections = {name for name in parts if SECTIONS.fullmatch(name)}
+    ordered, seen = [], set()
+    for item in spine:
+        name = items.get(item.get("idref"))
+        if name in seen:
+            raise ValueError("HWPX 자료의 본문 순서 항목이 중복되었습니다.")
+        seen.add(name)
+        if name == "Contents/header.xml" and name in parts:
+            continue
+        if name not in sections or name in ordered:
+            raise ValueError("HWPX 자료의 본문 순서가 지원 범위를 벗어났습니다.")
+        ordered.append(name)
+    if not ordered or set(ordered) != sections:
+        raise ValueError("HWPX 자료의 모든 본문 구역을 확인할 수 없습니다.")
+    return ordered
 
 
 def text_nodes(part: str, raw: bytes) -> list[dict]:
@@ -710,10 +745,7 @@ def validate_plan(
             raise ValueError("Unmapped, complex or protected anchor: " + key)
         if edit["old_text"] != anchor["old_text"] or new == edit["old_text"]:
             raise ValueError("Stale text or no-op edit")
-        if len(new) > 20000 or any(
-            ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF or ord(c) in (0xFFFE, 0xFFFF)
-            for c in new
-        ):
+        if not single_line_xml_text(new):
             raise ValueError(
                 "Only bounded single-line XML text replacements are supported"
             )
@@ -723,7 +755,14 @@ def validate_plan(
     return selected
 
 
-def check_text_layout_cache(before: Path, edits: list[dict]) -> None:
+def single_line_xml_text(value: str) -> bool:
+    return len(value) <= 20000 and not any(
+        ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF or ord(c) in (0xFFFE, 0xFFFF)
+        for c in value
+    )
+
+
+def check_text_layout_cache(before: Path | BinaryIO, edits: list[dict]) -> None:
     """Reject invalid cached line offsets without rewriting locked layout XML.
 
     Hancom 11 rejects shortened paragraphs when lineseg.textpos exceeds the
@@ -797,9 +836,13 @@ def check_text_layout_cache(before: Path, edits: list[dict]) -> None:
         )
 
 
-def patch_hwpx(before: Path, after: Path, edits: list[dict]) -> None:
-    if after.exists():
-        raise FileExistsError(after)
+def patch_hwpx(before: Path | BinaryIO, after: Path | BinaryIO, edits: list[dict]) -> None:
+    # Existing paths and nonempty streams are never overwritten by the patcher.
+    if isinstance(after, Path):
+        if after.exists():
+            raise FileExistsError(after)
+    elif after.seek(0, os.SEEK_END):
+        raise ValueError("Expected an empty candidate stream")
     check_text_layout_cache(before, edits)
     parts = archive(before)
     selected = {e["anchor_id"]: e for e in edits}
@@ -844,12 +887,17 @@ def patch_hwpx(before: Path, after: Path, edits: list[dict]) -> None:
     if found != set(selected):
         raise ValueError("Some anchors were not found")
     # Preserve member metadata/order and original namespaces/bytes outside the chosen t nodes.
-    with zipfile.ZipFile(before) as src, zipfile.ZipFile(after, "w") as dst:
+    with zipfile.ZipFile(before) as src, zipfile.ZipFile(after, "x" if isinstance(after, Path) else "w") as dst:
+        dst.comment = src.comment
         for info in src.infolist():
+            attributes = info.external_attr
             dst.writestr(info, parts[info.filename])
+            # zipfile supplies Unix 0600 when the source explicitly stored 0.
+            # The attribute is central-directory metadata, emitted on close.
+            info.external_attr = attributes
 
 
-def structural_gate(before: Path, after: Path, edits: list[dict]) -> None:
+def structural_gate(before: Path | BinaryIO, after: Path | BinaryIO, edits: list[dict]) -> None:
     a, b = archive(before), archive(after)
     if set(a) != set(b):
         raise ValueError("Archive membership changed")

@@ -38,7 +38,7 @@ export default [
   { linterOptions: { noInlineConfig: true } },
   { ignores: ['work/**', 'example/**', 'node_modules/**', '.venv/**'] },
   {
-    files: ['scripts/**/*.mjs', 'tests/**/*.mjs', 'eslint.config.mjs'],
+    files: ['scripts/**/*.mjs', 'tests/**/*.mjs', 'native/HWPReview.Native/Bridge/*.mjs', 'eslint.config.mjs'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: globals.node },
     rules: correctnessRules,
   },

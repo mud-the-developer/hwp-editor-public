@@ -53,7 +53,7 @@ internal sealed class ConPtySession : IAsyncDisposable
         try
         {
             runtimeReservations = OpenBoundRuntime(launch.Runtime);
-            ReserveBridgeFiles(launch.Bridge);
+            ReserveExtensionFiles(launch);
             Check(CreatePipe(out childInput, out parentInput, 0, 0), "입력 파이프 만들기");
             Check(CreatePipe(out parentOutput, out childOutput, 0, 0), "출력 파이프 만들기");
             int result = CreatePseudoConsole(new Coord(columns, rows), childInput, childOutput, 0, out pseudoConsole);
@@ -322,23 +322,28 @@ internal sealed class ConPtySession : IAsyncDisposable
         catch { handle.Dispose(); throw; }
     }
 
-    private void ReserveBridgeFiles(OmpBridgeDescriptor bridge)
+    private void ReserveExtensionFiles(LaunchDescriptor launch)
     {
-        string source = Path.Combine(AppContext.BaseDirectory, "bridge", "omp-bridge.mjs");
-        LaunchDescriptor.RequirePath(source, false);
-        long size = new FileInfo(source).Length;
-        if (size is <= 0 or > 1_048_576) throw new InvalidDataException("앱 소유 OMP 브리지 크기가 잘못되었습니다.");
         byte[] buffer = ArrayPool<byte>.Shared.Rent(65_536);
         var finalPath = new StringBuilder(32768);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         try
         {
-            // Both exact app source and launch copy remain no-write/no-delete held
-            // until the owned child has exited and its session is disposed.
-            runtimeReservations!.Add(OpenBoundRuntimeFile(new(source, size, bridge.ExtensionSha256, false), buffer, hash, finalPath));
-            runtimeReservations.Add(OpenBoundRuntimeFile(new(bridge.ExtensionPath, size, bridge.ExtensionSha256, false), buffer, hash, finalPath));
+            Hold("omp-bridge.mjs", launch.Bridge.ExtensionPath, launch.Bridge.ExtensionSha256);
+            Hold(LaunchDescriptor.HwpxToolFileName, Path.Combine(launch.LaunchDirectory, LaunchDescriptor.HwpxToolFileName), launch.HwpxToolSha256);
         }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
+
+        void Hold(string name, string staged, string expectedHash)
+        {
+            string source = Path.Combine(AppContext.BaseDirectory, "bridge", name);
+            LaunchDescriptor.RequirePath(source, false);
+            long size = new FileInfo(source).Length;
+            if (size is <= 0 or > 1_048_576) throw new InvalidDataException("앱 소유 OMP 확장 크기가 잘못되었습니다.");
+            // Hold the app asset and its launch copy read-only until OMP exits.
+            runtimeReservations!.Add(OpenBoundRuntimeFile(new(source, size, expectedHash, false), buffer, hash, finalPath));
+            runtimeReservations!.Add(OpenBoundRuntimeFile(new(staged, size, expectedHash, false), buffer, hash, finalPath));
+        }
     }
 
     private void ReleaseRuntimeReservations()
@@ -392,11 +397,13 @@ internal sealed class ConPtySession : IAsyncDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint capacity, uint flags);
 }
 
-internal sealed record LaunchDescriptor(string LaunchId, string Executable, string ExecutableSha256, string[] Arguments, Dictionary<string, string> Environment, string LaunchDirectory, string WorkingDirectory, string ProfileDirectory, string SessionDirectory, string WebViewUserDataDirectory, string RuntimeSha256, OmpInstalledRuntime Runtime, OmpBridgeDescriptor Bridge)
+internal sealed record LaunchDescriptor(string LaunchId, string Executable, string ExecutableSha256, string[] Arguments, Dictionary<string, string> Environment, string LaunchDirectory, string WorkingDirectory, string ProfileDirectory, string SessionDirectory, string WebViewUserDataDirectory, string RuntimeSha256, OmpInstalledRuntime Runtime, OmpBridgeDescriptor Bridge, string HwpxToolSha256)
 {
+    internal const string HwpxToolFileName = "omp-hwpx-edit.mjs";
+
     public static LaunchDescriptor Parse(JsonElement value)
     {
-        RequireKeys(value, "contract", "launch_id", "executable", "executable_sha256", "arguments", "environment", "launch_directory", "working_directory", "profile_directory", "session_directory", "webview_user_data_directory", "runtime_sha256", "runtime", "bridge");
+        RequireKeys(value, "contract", "launch_id", "executable", "executable_sha256", "arguments", "environment", "launch_directory", "working_directory", "profile_directory", "session_directory", "webview_user_data_directory", "runtime_sha256", "runtime", "bridge", "hwpx_tool_sha256");
         string Read(string name, int max = 32760)
         {
             JsonElement part = value.GetProperty(name);
@@ -405,9 +412,9 @@ internal sealed record LaunchDescriptor(string LaunchId, string Executable, stri
             if (text.Length == 0 || text.Length > max || text.Any(character => char.IsControl(character))) throw new InvalidDataException("OMP 실행 설명의 문자열 범위가 잘못되었습니다: " + name);
             return text;
         }
-        if (Read("contract") != "hwp-native-omp-launch-v7") throw new InvalidDataException("지원하지 않는 OMP 실행 계약입니다.");
-        string id = Read("launch_id", 32), hash = Read("executable_sha256", 64), runtime = Read("runtime_sha256", 64);
-        if (!LowerHex(id, 32) || !LowerHex(hash, 64) || !LowerHex(runtime, 64)) throw new InvalidDataException("OMP 실행 식별자 형식이 잘못되었습니다.");
+        if (Read("contract") != "hwp-native-omp-launch-v8") throw new InvalidDataException("지원하지 않는 OMP 실행 계약입니다.");
+        string id = Read("launch_id", 32), hash = Read("executable_sha256", 64), runtime = Read("runtime_sha256", 64), toolHash = Read("hwpx_tool_sha256", 64);
+        if (!LowerHex(id, 32) || !LowerHex(hash, 64) || !LowerHex(runtime, 64) || !LowerHex(toolHash, 64)) throw new InvalidDataException("OMP 실행 식별자 형식이 잘못되었습니다.");
         string executable = Read("executable"), launchRoot = Read("launch_directory"), working = Read("working_directory"), profile = Read("profile_directory"), session = Read("session_directory"), webview = Read("webview_user_data_directory");
         RequirePath(executable, false);
         foreach (string directory in new[] { launchRoot, working, profile, session, webview }) RequirePath(directory, true);
@@ -431,7 +438,7 @@ internal sealed record LaunchDescriptor(string LaunchId, string Executable, stri
         OmpInstalledRuntime installed = OmpInstalledRuntime.Parse(value.GetProperty("runtime"), executable, hash, environment["HOME"]);
         string installedRoot = installed.BunRoot;
         if (Within(working, installedRoot) || Within(installedRoot, working)) throw new InvalidDataException("OMP 실행 저장소를 작업 폴더로 사용할 수 없습니다.");
-        return new(id, executable, hash, arguments, environment, launchRoot, working, profile, session, webview, runtime, installed, bridge);
+        return new(id, executable, hash, arguments, environment, launchRoot, working, profile, session, webview, runtime, installed, bridge, toolHash);
     }
 
     internal static void RequireKeys(JsonElement value, params string[] keys)
@@ -463,7 +470,8 @@ internal sealed record LaunchDescriptor(string LaunchId, string Executable, stri
     {
         if (!environment.TryGetValue("HOME", out string? home) || string.IsNullOrWhiteSpace(home))
             throw new InvalidDataException("OMP 전용 홈 위치가 없습니다.");
-        string[] expected = ["--profile", "hwp-report", "--cwd", working, "--session-dir", session, "--extension", bridge.ExtensionPath, "--append-system-prompt", Path.Combine(working, "HWPReview.md")];
+        string tool = Path.Combine(launchRoot, HwpxToolFileName), prompt = Path.Combine(launchRoot, "omp-system-prompt.md");
+        string[] expected = ["--profile", "hwp-report", "--cwd", working, "--session-dir", session, "--extension", bridge.ExtensionPath, "--extension", tool, "--append-system-prompt", prompt];
         if (!arguments.SequenceEqual(expected, StringComparer.Ordinal)) throw new InvalidDataException("고정된 OMP 실행 인수와 일치하지 않습니다.");
         string appRoot = Path.GetDirectoryName(home) ?? throw new InvalidDataException("OMP 전용 저장소의 부모 경로가 없습니다.");
         if (!string.Equals(home, Path.Combine(appRoot, "home"), StringComparison.OrdinalIgnoreCase) ||
@@ -478,7 +486,8 @@ internal sealed record LaunchDescriptor(string LaunchId, string Executable, stri
             if (string.Equals(folder.Name, ".hwpreview", StringComparison.OrdinalIgnoreCase) ||
                 File.Exists(Path.Combine(folder.FullName, "report-project.json")))
                 throw new InvalidDataException("앱 관리 자료는 작업 폴더로 사용할 수 없습니다.");
-        foreach (string file in new[] { Path.Combine(working, "HWPReview.md"), bridge.ExtensionPath }) RequirePath(file, false);
+        foreach (string file in new[] { Path.Combine(working, "HWPReview.md"), bridge.ExtensionPath, tool, prompt }) RequirePath(file, false);
+        ValidateHwpxCommand(environment);
         var required = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["HOME"] = home, ["USERPROFILE"] = home, ["APPDATA"] = Path.Combine(home, "AppData", "Roaming"), ["LOCALAPPDATA"] = Path.Combine(home, "AppData", "Local"),
@@ -491,5 +500,24 @@ internal sealed record LaunchDescriptor(string LaunchId, string Executable, stri
         foreach (var pair in required)
             if (!environment.TryGetValue(pair.Key, out string? text) || !string.Equals(text, pair.Value, StringComparison.Ordinal)) throw new InvalidDataException("OMP 앱 환경 값이 일치하지 않습니다: " + pair.Key);
         foreach (string path in new[] { home, required["APPDATA"], required["LOCALAPPDATA"], required["GEMINI_HOME"], required["XDG_CONFIG_HOME"], required["TEMP"] }) RequirePath(path, true);
+    }
+
+    private static void ValidateHwpxCommand(Dictionary<string, string> environment)
+    {
+        if (!environment.TryGetValue("HWP_REVIEW_HWPX_ARGV", out string? text))
+            throw new InvalidDataException("앱 소유 HWPX 명령이 없습니다.");
+        string[]? argv = JsonSerializer.Deserialize<string[]>(text);
+        if (argv is null || argv.Length is not (1 or 7) || argv.Any(part => string.IsNullOrEmpty(part) || part.Any(char.IsControl)) ||
+            !string.Equals(Path.GetExtension(argv[0]), ".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("앱 소유 HWPX 명령 형식이 잘못되었습니다.");
+        RequirePath(argv[0], false);
+        if (argv.Length == 1) return;
+        string[] pythonFlags = ["-E", "-s", "-B", "-X", "utf8"];
+        if (!argv.AsSpan(1, pythonFlags.Length).SequenceEqual(pythonFlags) ||
+            !string.Equals(Path.GetFileName(argv[0]), "python.exe", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(argv[6]), "hwp_desktop.py", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(Path.GetDirectoryName(argv[6])), "scripts", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("앱 소유 HWPX 소스 명령 형식이 잘못되었습니다.");
+        RequirePath(argv[6], false);
     }
 }
