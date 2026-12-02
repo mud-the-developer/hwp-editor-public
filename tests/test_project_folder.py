@@ -1,5 +1,6 @@
 """Folder-first tests with SYNTHETIC files/mock COM only. NOT Native proof."""
 
+from contextlib import nullcontext
 from pathlib import Path
 import sys
 import tempfile
@@ -287,10 +288,15 @@ class ProjectTests(unittest.TestCase):
         ):
             result = native.export_phase(project.workspace, 0)
         getattr(client, "DispatchEx").assert_called_once_with("HWPFrame.HwpObject")
-        self.assertEqual(
-            app.Open.call_args.args[0],
-            str(project.workspace / "native-import-copy.hwp"),
-        )
+        app.Open.assert_called_once_with(str(project.workspace / "native-import-copy.hwp"),
+                                         "HWP", "versionwarning:false")
+        self.assertEqual(result["input_sha256"], r.digest(before))
+        self.assertEqual(result["input_format"], "HWP")
+        self.assertEqual(result["saveas_sha256"], {
+            fmt: r.digest(b"SYNTHETIC EXPORT ONLY") for fmt in ("HWPX", "PDF")
+        })
+        r.write_json(project.workspace / "native-prepare-step-1.json",
+                     {"ok": True, "phase": 0, "native": result})
         self.assertEqual(source_path(project).read_bytes(), before)
         self.assertFalse(app.XHwpWindows.Item(0).Visible)
         app.Clear.assert_called_once_with(1)
@@ -310,6 +316,65 @@ class ProjectTests(unittest.TestCase):
                 native.export_phase(project.workspace, 1)
         self.assertEqual(app.Quit.call_count, 2)
         self.assertEqual(getattr(com, "CoUninitialize").call_count, 2)
+        self.assertEqual(app.Open.call_args.args, (str(project.workspace / "native-baseline-copy.hwpx"),
+                                                   "HWPX", "versionwarning:false"))
+
+    def test_pdf_export_cannot_replace_the_hwpx_that_first_saveas_returned(self):
+        project = self.staged()
+        w = project.workspace
+        app = Mock(PageCount=1, Version="SYNTHETIC", ownership={})
+
+        def save(path, fmt, options):
+            self.assertEqual(options, "")
+            Path(path).write_bytes(fmt.encode())
+            if fmt == "PDF":
+                (w / "baseline.hwpx").write_bytes(b"CHANGED BETWEEN SAVEAS CALLS")
+            return True
+
+        def child(command, **kwargs):
+            self.assertEqual(command[-1], "0")
+            code = native.run(w, 0)
+            return SimpleNamespace(wait=lambda timeout: code)
+
+        app.SaveAs.side_effect = save
+        with (patch.object(security, "registered_security_module"),
+              patch.object(native, "registered_security_module", return_value={}),
+              patch.object(native, "owned_session", return_value=nullcontext(app)),
+              patch.object(p.subprocess, "Popen", side_effect=child),
+              self.assertRaisesRegex(ValueError, "최초 내보내기")):
+            p.prepare_project(project.root)
+        saved = r.read_json(w / "native-prepare-step-1.json")["native"]
+        self.assertEqual(saved["saveas_sha256"]["HWPX"], r.digest(b"HWPX"))
+        self.assertNotEqual(saved["saveas_sha256"]["HWPX"], r.file_hash(w / "baseline.hwpx"))
+        self.assertFalse((w / "manifest.json").exists())
+
+    def test_drift_between_worker_handoffs_stops_before_owned_session(self):
+        w = self.preparing().workspace
+        (w / "baseline.hwpx").write_bytes(b"CHANGED AFTER FIRST EXPORT")
+        r.write_json(w / "native-prepare-step-1.json", {
+            "ok": True, "phase": 0, "native": {"saveas_sha256": {"HWPX": r.digest(b"FIRST")}},
+        })
+        with (patch.object(native, "registered_security_module"),
+              patch.object(native, "owned_session") as session):
+            with self.assertRaisesRegex(ValueError, "해시"):
+                native.export_phase(w, 1)
+        session.assert_not_called()
+        self.assertFalse((w / "roundtrip.hwp").exists())
+
+    def test_reopen_refuses_linked_input_or_occupied_copy(self):
+        w = self.preparing().workspace
+        source = w / "baseline.hwpx"
+        source.write_bytes(b"FIRST")
+        expected = r.file_hash(source)
+        copied = w / "native-baseline-copy.hwpx"
+        copied.hardlink_to(source)
+        with self.assertRaises(ValueError), p.preparation_input(w, 1, source, expected):
+            self.fail("hardlinked authoritative input admitted")
+        copied.unlink()
+        copied.write_bytes(b"EXISTING")
+        with self.assertRaises(FileExistsError), p.preparation_input(w, 1, source, expected):
+            self.fail("existing copy admitted")
+        self.assertEqual(copied.read_bytes(), b"EXISTING")
 
     def test_registered_security_preflight_never_installs_or_changes_registry(self):
         dll = Path(self.temp.name) / "SYNTHETIC.dll"

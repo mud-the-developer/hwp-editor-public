@@ -4,8 +4,10 @@ Import is a byte-for-byte exclusive COPY. Native preparation is a separate human
 UI action, using existing engine gates and a preparation-only subprocess worker.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+import hashlib
 import os
 import re
 import uuid
@@ -122,18 +124,77 @@ class PreparationCancelled(RuntimeError):
     """Cooperative STOP between phases, never a forced COM/PID interruption."""
 
 
+def _file_identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_nlink
+
+
+def _checked_digest(path, stream):
+    from hwp_setup import _regular
+
+    before = os.fstat(stream.fileno())
+    stream.seek(0)
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    after = os.fstat(stream.fileno())
+    if (_file_identity(before) != _file_identity(after)
+            or _file_identity(after) != _file_identity(_regular(path).stat())
+            or before.st_ctime_ns != after.st_ctime_ns):
+        raise ValueError("기준 자료를 읽는 동안 파일이 변경되었습니다.")
+    return digest
+
+
+def saveas_digest(path):
+    """Capture on SaveAs return, before another export; permit the owner's open handle."""
+    from hwp_omp_tui import _open_read
+    from hwp_setup import _regular
+
+    with _open_read(_regular(path)) as stream:
+        return _checked_digest(path, stream)
+
+
+@contextmanager
+def preparation_input(workspace, phase, source, expected):
+    """Keep the canonical file out of Open. Each phase consumes its own verified copy."""
+    from hwp_omp_tui import _open_read
+    from hwp_setup import _locked_read, _new_file
+
+    name = ("native-import-copy.hwp", "native-baseline-copy.hwpx", "native-roundtrip-copy.hwp")[phase]
+    copied = workspace / name
+    with _locked_read(source) as original, _new_file(copied) as target:
+        shutil.copyfileobj(original, target, length=1024 * 1024)
+    # READ | WRITE sharing allows Hancom's normal Open; no delete sharing on Windows.
+    with _open_read(copied) as stream:
+        if _checked_digest(copied, stream) != expected:
+            raise ValueError("준비 사본이 최초 입력 해시와 다릅니다.")
+        yield copied
+        if _checked_digest(copied, stream) != expected:
+            raise ValueError("무수정 재개방 중 준비 사본이 변경되었습니다.")
+
+
+def preparation_record(path):
+    from hwp_review import parse_json
+    from hwp_setup import _locked_read
+
+    with _locked_read(path) as stream:
+        if path.name == "preparing.json":
+            return parse_json(stream.read())
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("준비 단계 기록의 크기가 잘못되었습니다.")
+    return parse_json(raw)
+
+
 def step_paths(workspace: Path, phase: int):
     """Paths are derived, not supplied by document text or arbitrary CLI outputs."""
     import hwp_review as review
 
     if phase not in (0, 1, 2):
         raise ValueError("Unknown baseline preparation phase")
-    if workspace.is_symlink():
-        raise ValueError("Preparation folder must not be a link")
-    workspace = workspace.resolve(strict=True)
+    from hwp_setup import _unlinked
+
+    workspace = _unlinked(workspace).resolve(strict=True)
     if workspace.name != REVIEW_DIR:
         raise ValueError("Preparation requires the owned _review folder")
-    preparing = review.read_json(workspace / "preparing.json")
+    preparing = preparation_record(workspace / "preparing.json")
     source = Path(preparing["source"])
     if (
         not source.is_absolute()
@@ -169,7 +230,6 @@ class BaselineExporter:
         self.workspace, self.phase = workspace, 0
 
     def __call__(self, source: Path, pdf: Path, *, hwpx=None, hwp=None):
-        import hwp_review as review
 
         expected, outputs, reply = step_paths(self.workspace, self.phase)
         if source.resolve() != expected.resolve() or (pdf, hwpx, hwp) != outputs:
@@ -208,7 +268,7 @@ class BaselineExporter:
             raise RuntimeError(
                 "한글 준비 단계가 완료 응답 없이 중단됐습니다. 실패한 준비 폴더를 유지합니다."
             )
-        payload = review.read_json(reply)
+        payload = preparation_record(reply)
         if returncode or payload.get("ok") is not True:
             raise RuntimeError(
                 "한글 준비 실패: " + str(payload.get("error", "unknown"))
