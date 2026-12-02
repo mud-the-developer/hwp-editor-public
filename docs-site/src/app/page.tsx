@@ -18,19 +18,19 @@ const FEATURES = [
     icon: LayoutPanelLeft,
     title: '2패널 집중 작업공간',
     description:
-      '왼쪽 58%에 HWPX 라이브 미리보기, 오른쪽 42%에 순수 OMP 터미널을 배치합니다. 문서 전환과 체크포인트 서랍은 Ctrl+B로 필요할 때만 엽니다.',
+      '왼쪽에서 HWPX나 읽기 전용 HWP5를 보고 오른쪽에서 OMP 터미널을 사용하세요. Ctrl+B로 문서 목록과 저장 이력을 엽니다.',
   },
   {
     icon: RefreshCw,
     title: '한글·OMP 실시간 동기화',
     description:
-      '한글에서 직접 저장(Ctrl+S)하거나 OMP가 .hwpx를 수정하면 400ms 디바운스·잠금 해제 대기·ZIP/section0.xml 검증을 거쳐 상주 WebView2에서 쪽·스크롤·배율을 유지한 채 즉시 갱신합니다.',
+      '작업 폴더에서 같은 문서를 다시 저장하면 미리보기가 새 저장본을 표시합니다. 다른 파일을 선택하지 않는 한 쪽·스크롤·배율을 유지합니다.',
   },
   {
     icon: History,
     title: '불변 원본 백업 & 체크포인트',
     description:
-      '최초 열기 시 .hwpreview/originals/<sha256>.hwpx에 원본을 1회 불변 백업하고, 변경마다 체크포인트를 자동 누적해 언제든 미리보기·복원·별도 내보내기가 가능합니다.',
+      '처음 연 원본과 이후 저장본을 따로 보존합니다. 과거 시점을 봐도 작업 파일은 바뀌지 않습니다. HWPX는 복원하거나 새 파일로 내보낼 수 있습니다.',
   },
   {
     icon: ShieldCheck,
@@ -52,8 +52,8 @@ const QUICK_LINKS = [
     href: '/docs/installation/prerequisites',
   },
   {
-    title: '5분 빠른 시작',
-    description: '작업 폴더 열기, 한글에서 편집, OMP 문단 전달, 체크포인트 복원 및 내보내기 실전 흐름',
+    title: '첫 문서 열기',
+    description: '빈 작업 폴더에서 HWPX를 만들고 저장본과 체크포인트 비교하기',
     href: '/docs/guide/quick-start',
   },
   {
@@ -75,7 +75,7 @@ export default function HomePage() {
           </div>
 
           <h1 className="max-w-3xl text-4xl font-bold tracking-tight text-fd-foreground sm:text-5xl sm:leading-[1.15]">
-            HWPX 라이브 미리보기와
+            HWPX·HWP5 미리보기와
             <br />
             OMP 터미널을 한 화면에서
           </h1>
@@ -84,8 +84,8 @@ export default function HomePage() {
             <strong className="font-semibold text-fd-foreground">HWP Editor</strong>
             (<code className="rounded bg-fd-muted px-1.5 py-0.5 text-sm">HWPReview.exe</code>)는
             Windows에서 <code className="rounded bg-fd-muted px-1.5 py-0.5 text-sm">.hwpx</code>{' '}
-            문서를 로컬에서 즉시 렌더링하고, 한글(Hancom)과 <code className="rounded bg-fd-muted px-1.5 py-0.5 text-sm">oh-my-pi (OMP)</code>{' '}
-            수정 사항을 실시간으로 반영·백업·복원하는 네이티브 WPF 작업도구입니다.
+            저장본과 무서명·비보호 HWP5를 미리 봅니다. 오른쪽 <code className="rounded bg-fd-muted px-1.5 py-0.5 text-sm">oh-my-pi (OMP)</code>{' '}
+            터미널은 AI를 사용할 때 로그인하세요.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -94,7 +94,7 @@ export default function HomePage() {
               className="inline-flex items-center gap-2 rounded-lg bg-fd-primary px-5 py-2.5 text-sm font-semibold text-fd-primary-foreground shadow-sm transition hover:opacity-90"
             >
               <Download className="h-4 w-4" />
-              소스 실행 및 설치 안내
+              Windows 설치 안내
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
@@ -102,7 +102,7 @@ export default function HomePage() {
               className="inline-flex items-center gap-2 rounded-lg border border-fd-border bg-fd-card px-5 py-2.5 text-sm font-semibold text-fd-foreground transition hover:bg-fd-accent"
             >
               <BookOpen className="h-4 w-4" />
-              5분 빠른 시작
+              첫 문서 열기
             </Link>
             <a
               href={release.url}
@@ -162,7 +162,7 @@ export default function HomePage() {
             <div className="flex flex-col gap-3 p-5 md:col-span-7">
               <div className="flex items-center justify-between text-xs text-fd-muted-foreground">
                 <span className="font-semibold text-fd-foreground">
-                  좌측 패널 (58%) · HWPX 라이브 미리보기 (@rhwp/core WASM)
+                  좌측 패널 · 문서 미리보기
                 </span>
                 <span className="font-mono">쪽 · 스크롤 · 배율 유지</span>
               </div>
@@ -226,7 +226,7 @@ export default function HomePage() {
               핵심 기능 한눈에 보기
             </h2>
             <p className="mt-1 text-sm text-fd-muted-foreground">
-              기존 커스텀 채팅과 승인 웹 UI를 걷어내고, 실제 한글 문서 편집 흐름에 필요한 기능만 깔끔하게 통합했습니다.
+              작업 폴더에 저장한 문서를 확인하고 이전 시점과 비교하세요.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

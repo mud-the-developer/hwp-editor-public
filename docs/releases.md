@@ -4,7 +4,7 @@
 
 ## 자동 사전 릴리스
 
-기준은 파일 저장이 아니라 공개 저장소의 **`main` 푸시**입니다. GitHub의 읽기 전용 `check.yml`이 두 테스트 묶음, 새 Windows EXE 빌드·자체시험, Fumadocs 미리보기 빌드를 검사합니다. PR 코드는 운영 PC에서 실행하지 않습니다. CI의 원시 EXE·`BUILD.json`·로컬 영수증도 공개 아티팩트로 보관하지 않습니다.
+공개 저장소의 `main`에 푸시하면 GitHub의 읽기 전용 `check.yml`이 두 테스트 묶음, Windows EXE 빌드·자체시험, Fumadocs 미리보기 빌드를 검사합니다. **푸시나 CI 통과만으로 릴리스나 Pages가 게시되지는 않습니다.** 아래 자동화는 운영자가 별도로 등록하고 실행한 Windows PC에서만 동작합니다. PR 코드는 운영 PC에서 실행하지 않습니다. CI의 원시 EXE·`BUILD.json`·로컬 영수증은 공개 아티팩트로 보관하지 않습니다.
 
 **Windows 운영 PC에서 한 번 등록:** 대화형 Windows x64 계정에 승인된 앱 전용 OMP와 필수 프로그램, 고정 Python 빌드 의존성, .NET SDK 10.0.401, `git`, `gh`가 준비되어 있어야 합니다. `gh`는 공개 저장소의 Releases·Actions 작업이 가능한 기존 사용자 로그인을 사용합니다. 토큰을 파일이나 인수에 넣지 마세요. Git `origin`이 위 공개 HTTPS 주소인 검토된 로컬 `main`에서 실행합니다.
 

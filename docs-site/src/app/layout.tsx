@@ -6,10 +6,10 @@ import { Provider } from '@/components/provider';
 export const metadata: Metadata = {
   title: {
     template: '%s | HWP Editor 문서',
-    default: 'HWP Editor 문서 — Windows HWPX 실시간 편집·미리보기 & OMP 통합',
+    default: 'HWP Editor 문서: Windows에서 HWPX와 HWP5 미리보기',
   },
   description:
-    'Windows용 HWP Editor(HWPReview.exe) 설치 가이드, 필수 도구 5종 점검, 2패널 HWPX 라이브 미리보기, 한글·OMP 실시간 동기화, 체크포인트 복원 및 문제 해결 매뉴얼',
+    'Windows 설치 키트의 체크섬 확인, 작업 폴더의 HWPX와 읽기 전용 HWP5 미리보기, 저장 이력 비교 및 OMP 사용법',
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

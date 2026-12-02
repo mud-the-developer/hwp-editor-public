@@ -1,23 +1,11 @@
 ---
-title: Windows 설치 및 소스 실행
-description: 공개 Windows x64 설치 ZIP 다운로드, 무결성 확인, 설치 및 소스 실행 방법
+title: Windows 설치 키트로 설치하기
+description: 공식 Windows x64 ZIP의 SHA-256을 대조하고 압축을 풀어 현재 사용자에게 설치하는 방법
 ---
 
 <Callout type="info" title="Windows x64 설치 키트">
   <ReleaseLink />의 설치 ZIP과 체크섬을 함께 받으세요. 실행 파일에는 코드 서명이 없습니다. [검증 범위](/docs/developer/licensing-and-boundaries)
 </Callout>
-
-## 소스에서 실행
-
-Windows x64에 Git과 [Python 3.11 이상](https://www.python.org/downloads/windows/)을 설치한 뒤 PowerShell에서 실행합니다.
-
-```powershell
-git clone https://github.com/mud-the-developer/hwp-editor-public.git
-cd hwp-editor-public
-.\start-desktop.cmd
-```
-
-`start-desktop.cmd`는 `.venv`와 소스 UI가 없을 때만 준비합니다. 처음에는 고정 의존성과 .NET 개발 도구를 받기 위해 네트워크가 필요할 수 있습니다. 약관·관리자 승인·OMP 로그인은 직접 확인하세요. 앱이 열리면 [빠른 시작](/docs/guide/quick-start)에서 작업 폴더를 여는 방법을 확인할 수 있습니다.
 
 <Callout type="info" title="설치기가 절대 건드리지 않는 항목">
   - 기존 `.hwpx` / `.hwp` 기본 연결 프로그램(한글 등)
@@ -58,7 +46,7 @@ GitHub가 자동 생성하는 `Source code` ZIP은 설치 키트도, 해당 바�
   </Step>
 
   <Step>
-    ### 임시 폴더에 압축 해제
+    ### 새 로컬 폴더에 압축 풀기
 
     실제로 다운로드한 키트의 ZIP을 새 로컬 폴더에 모두 풉니다.
 
@@ -139,7 +127,7 @@ GitHub가 자동 생성하는 `Source code` ZIP은 설치 키트도, 해당 바�
     %LOCALAPPDATA%\Programs\HWPReview\HWPReview.exe
     ```
 
-    창이 열리면 왼쪽에 HWPX 미리보기 안내, 오른쪽에 OMP 터미널 패널이 표시됩니다. 이제 [5분 빠른 시작](/docs/guide/quick-start)으로 넘어가 작업 폴더를 열어보세요.
+    창 왼쪽에는 문서 미리보기, 오른쪽에는 OMP 터미널이 보입니다. [첫 문서 열기](/docs/guide/quick-start)로 이동해 빈 작업 폴더에서 HWPX를 만들어 보세요. 미리보기에는 모델 로그인이 필요하지 않습니다.
   </Step>
 </Steps>
 
@@ -160,3 +148,7 @@ GitHub가 자동 생성하는 `Source code` ZIP은 설치 키트도, 해당 바�
 1. HWP Editor와 앱 안의 OMP 세션을 정상 종료합니다.
 2. 문서와 `.hwpreview` 백업을 확인한 뒤 [기존 버전을 제거](/docs/installation/uninstall)합니다. 변경 파일이나 충돌이 남으면 강제로 지우지 말고 제거 결과를 확인합니다.
 3. 새 버전의 ZIP을 새 로컬 폴더에 풀고 위의 해시 확인 및 설치 절차를 따릅니다. 정상 제거는 작업 문서와 `.hwpreview` 이력을 삭제하지 않습니다.
+
+## 소스에서 실행
+
+설치본을 사용하려면 Git이나 개발용 Python이 필요하지 않습니다. 소스를 변경하려면 [개발 환경과 빌드](/docs/developer/building) 또는 [저장소의 소스 준비 절차](https://github.com/mud-the-developer/hwp-editor-public/blob/main/docs/desktop-app.md#개발-소스-준비)를 따르세요. `main`의 소스와 게시된 ZIP의 제작 커밋은 다를 수 있습니다.
