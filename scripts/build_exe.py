@@ -602,6 +602,7 @@ def promote_release(release, dist, artifact_set):
 def validate_native_evidence(evidence, executable, *, schema=1):
     """READ ONLY exact toy/worker evidence; not a signature or submission approval."""
     from hwp_contract_apply import PROPOSALS, SAVED_EXPORT_COPY, contract_gate
+    from hwp_project import preparation_record
     from hwp_text_apply import real_path
 
     import hwp_review as r
@@ -674,6 +675,28 @@ def validate_native_evidence(evidence, executable, *, schema=1):
         or len(manifest["pages"]) != 1
     ):
         raise ValueError("Native TOY source or allowed page count changed")
+    # verify_baseline has already hashed all three files. Compare the independent
+    # producer receipt, rather than treating the manifest's boundary label as proof.
+    try:
+        first = preparation_record(workspace / "native-prepare-step-1.json")
+    except (OSError, ValueError) as error:
+        raise ValueError("Missing or invalid first Native preparation receipt") from error
+    native = first.get("native") if isinstance(first, dict) else None
+    owner = native.get("owned_session") if isinstance(native, dict) else None
+    pins = {"HWPX": manifest["baseline_hwpx_sha256"], "PDF": manifest["baseline_pdf_sha256"]}
+    if (
+        not isinstance(native, dict) or first.get("ok") is not True
+        or type(first.get("phase")) is not int or first["phase"] != 0
+        or manifest.get("baseline_digest_boundary") != "saveas_return"
+        or native != manifest.get("hancom") or native.get("input_format") != "HWP"
+        or native.get("input_sha256") != data["source_sha256_before"]
+        or native.get("saveas_sha256") != pins
+        or not isinstance(owner, dict) or owner.get("exit_confirmed") is not True
+        or owner.get("status") != "owned_exit_confirmed"
+        or ((schema != 1 or "first_export_hwpx_sha256" in data)
+            and data.get("first_export_hwpx_sha256") != pins["HWPX"])
+    ):
+        raise ValueError("First Native preparation receipt does not match the verified baseline")
     plan = r.result_json(workspace, "proposal.json" if schema == 1 else PROPOSALS[schema])
     if (
         not isinstance(plan, dict)

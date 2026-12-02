@@ -547,8 +547,16 @@ class CandidateTests(unittest.TestCase):
         source.write_bytes(toy.source.read_bytes())
         baseline.write_bytes(toy.baseline.read_bytes())
         (workspace / "baseline.pdf").write_bytes((toy.w / "baseline.pdf").read_bytes())
+        first_native = {
+            "input_sha256": r.file_hash(source), "input_format": "HWP",
+            "saveas_sha256": {"HWPX": r.file_hash(baseline), "PDF": r.file_hash(workspace / "baseline.pdf")},
+            "owned_session": {"exit_confirmed": True, "status": "owned_exit_confirmed"},
+        }
+        first_path = workspace / "native-prepare-step-1.json"
+        first = {"phase": 0, "ok": True, "native": first_native}
         manifest = {
             **toy.manifest, "source": str(source), "objects": {"tbl": 1},
+            "baseline_digest_boundary": "saveas_return", "hancom": first_native,
             "source_audit": {**toy.manifest["source_audit"], "embedded_binary_hashes": []},
         }
         r.write_json(workspace / "manifest.json", manifest)
@@ -581,6 +589,7 @@ class CandidateTests(unittest.TestCase):
             "executable_sha256": build_source.sha256(self.exe),
             "workspace": str(workspace),
             "source_sha256_before": r.file_hash(source),
+            "first_export_hwpx_sha256": r.file_hash(baseline),
             "schema": 4,
             "plan_sha256": sha,
             "run": str(run),
@@ -632,6 +641,38 @@ class CandidateTests(unittest.TestCase):
             patch.object(r, "hwp_audit", return_value={"embedded_binary_hashes": []}),
         ):
             retain_fake_worker_outputs()
+            # Every downstream candidate/result is valid: a self-labelled manifest
+            # or a divergent producer receipt must still prevent release.
+            with self.assertRaisesRegex(ValueError, "first Native preparation receipt"):
+                validate()
+            for bad in (
+                {**first, "phase": False}, {**first, "phase": 1}, {**first, "ok": False},
+                {**first, "native": {**first_native, "input_format": "HWPX"}},
+                {**first, "native": {**first_native, "input_sha256": "0" * 64}},
+                *({**first, "native": {**first_native, "saveas_sha256": {
+                    **first_native["saveas_sha256"], fmt: "0" * 64}}} for fmt in ("HWPX", "PDF")),
+            ):
+                with self.subTest(receipt=bad), self.assertRaisesRegex(ValueError, "preparation receipt"):
+                    r.write_json(first_path, bad)
+                    validate()
+            # Even matching forgeries in both JSON records cannot override the on-disk artifacts.
+            forged = {**first_native, "saveas_sha256": {"HWPX": "0" * 64, "PDF": "0" * 64}}
+            r.write_json(workspace / "manifest.json", {**manifest, "hancom": forged})
+            r.write_json(first_path, {**first, "native": forged})
+            with self.assertRaisesRegex(ValueError, "preparation receipt"):
+                validate()
+            r.write_json(workspace / "manifest.json", manifest)
+            r.write_json(first_path, first)
+            for claim in (None, "0" * 64):
+                altered = dict(proof)
+                if claim is None:
+                    del altered["first_export_hwpx_sha256"]
+                else:
+                    altered["first_export_hwpx_sha256"] = claim
+                r.write_json(proof_path, altered)
+                with self.assertRaisesRegex(ValueError, "preparation receipt"):
+                    validate()
+            r.write_json(proof_path, proof)
             self.assertEqual(validate()["run"], str(run))
             for violation in ("changed_structure", "missing_value", "unconfirmed"):
                 with self.subTest(violation=violation):
