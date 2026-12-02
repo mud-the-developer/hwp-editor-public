@@ -2,7 +2,7 @@
 
 ## 이 키트로 설치하기
 
-Windows 10/11 x64에서 [공개 rc.5 릴리스](https://github.com/mud-the-developer/hwp-editor-public/releases/tag/v1.0.0-rc.5-build.f83ffb94805d)의 **Assets**를 여세요. `HWPReview-win-x64-1.0.0-rc.5.zip`이 설치 키트입니다. 같은 릴리스의 `SHA256SUMS.txt`도 받으세요. GitHub가 자동 생성한 `Source code` 파일은 설치기가 아닙니다.
+Windows 10/11 x64에서 [공개 릴리스 목록](https://github.com/mud-the-developer/hwp-editor-public/releases)에서 원하는 빌드 태그의 **Assets**를 여세요. 같은 제품 버전이라도 빌드 태그와 ZIP 해시가 다를 수 있습니다. `HWPReview-win-x64-1.0.0-rc.5.zip`이 설치 키트입니다. 같은 릴리스의 `SHA256SUMS.txt`도 받으세요. GitHub가 자동 생성한 `Source code` 파일은 설치기가 아닙니다.
 
 설치본에는 Python이 들어 있습니다. .NET 10 Desktop Runtime x64, WebView2 Runtime, 앱 전용 Bun 1.4.4 / OMP 19.2.1, PowerShell 7.6.9와 D2KodingLigature Nerd Font Propo는 별도로 준비합니다. 설치만 하려면 개발 SDK나 소스 빌드가 필요하지 않습니다.
 

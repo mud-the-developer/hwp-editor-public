@@ -9,7 +9,7 @@ import hashlib
 from io import BytesIO
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import secrets
 import threading
 
@@ -88,39 +88,9 @@ def _material_text(raw, suffix):
     """Read only bounded package text; never render, execute or follow references."""
     if suffix == ".hwpx":
         import hwp_review as review
-        import hwp_template_draft as draft
 
         parts = review.archive(BytesIO(raw))
-        if parts.get("mimetype") != b"application/hwp+zip":
-            raise ValueError("HWPX 자료의 패키지 형식을 확인하세요.")
-        if any("signat" in name.lower() or "encrypt" in name.lower() for name in parts):
-            raise ValueError("서명 또는 암호화된 HWPX 자료는 지원하지 않습니다.")
-        package = review.xml_root(parts["Contents/content.hpf"])
-        manifest, spine = package.find(draft.OPF + "manifest"), package.find(draft.OPF + "spine")
-        if manifest is None or spine is None:
-            raise ValueError("HWPX 자료의 본문 순서를 확인할 수 없습니다.")
-        items = {}
-        for item in manifest:
-            identifier, href = item.get("id"), item.get("href", "")
-            if not identifier or identifier in items:
-                raise ValueError("HWPX 자료의 본문 항목이 중복되었거나 누락되었습니다.")
-            # Both package-root and content.hpf-relative section names occur.
-            relative = PurePosixPath(href)
-            items[identifier] = href if href in parts else str(PurePosixPath("Contents") / relative)
-        sections = {name for name in parts if review.SECTIONS.fullmatch(name)}
-        ordered, seen = [], set()
-        for item in spine:
-            name = items.get(item.get("idref"))
-            if name in seen:
-                raise ValueError("HWPX 자료의 본문 순서 항목이 중복되었습니다.")
-            seen.add(name)
-            if name == "Contents/header.xml" and name in parts:
-                continue
-            if name not in sections or name in ordered:
-                raise ValueError("HWPX 자료의 본문 순서가 지원 범위를 벗어났습니다.")
-            ordered.append(name)
-        if not ordered or set(ordered) != sections:
-            raise ValueError("HWPX 자료의 모든 본문 구역을 확인할 수 없습니다.")
+        ordered = review.body_sections(parts)
         paragraphs = []
         for name in ordered:
             section = review.xml_root(parts[name])
