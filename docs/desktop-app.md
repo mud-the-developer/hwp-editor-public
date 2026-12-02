@@ -1,10 +1,10 @@
 # Windows 앱 설치·제거와 개발
 
-## 현재 범위와 준비
+## 이 키트로 설치하기
 
-Windows x64 WPF 앱입니다. 현재 소스에서는 왼쪽에 HWP·HWPX 라이브 미리보기, 오른쪽에 OMP 터미널이 표시됩니다. `Ctrl+B`로 작업 문서와 체크포인트 서랍을 엽니다. `.hwp`의 승인·적용은 별도 데스크톱 창에서만 진행합니다. [현재 상태](status.md)는 개발 소스와 공개 `rc.4`의 검증을 구분합니다.
+Windows 10/11 x64에서 [공개 rc.5 릴리스](https://github.com/mud-the-developer/hwp-editor-public/releases/tag/v1.0.0-rc.5-build.f83ffb94805d)의 **Assets**를 여세요. `HWPReview-win-x64-1.0.0-rc.5.zip`이 설치 키트입니다. 같은 릴리스의 `SHA256SUMS.txt`도 받으세요. GitHub가 자동 생성한 `Source code` 파일은 설치기가 아닙니다.
 
-현재 소스의 필수 환경은 **.NET 10 Desktop Runtime x64, WebView2 Runtime, Bun 1.4.4/OMP 19.2.1, PowerShell 7.6.9, Nerd Fonts 3.5.1의 D2KodingLigature Nerd Font Propo**입니다. 게시된 `rc.4`는 OMP 18.15.0을 사용합니다. Python은 EXE에 포함됩니다.
+설치본에는 Python이 들어 있습니다. .NET 10 Desktop Runtime x64, WebView2 Runtime, 앱 전용 Bun 1.4.4 / OMP 19.2.1, PowerShell 7.6.9와 D2KodingLigature Nerd Font Propo는 별도로 준비합니다. 설치만 하려면 개발 SDK나 소스 빌드가 필요하지 않습니다.
 
 WebView2 **SDK 1.0.4314.35**의 고정 Core/Wpf assembly·x64 Loader 3개와 LICENSE/NOTICE는 소스의 개발 입력입니다. SDK 포함은 외부 WebView2 **Runtime** 포함이나 사용권 대체가 아닙니다. 터미널 자산은 xterm 6.0.0, fit 0.11.0, graphemes 0.4.0이며 graphemes는 upstream experimental입니다. HWPX 렌더러는 `@rhwp/core 0.8.7`입니다.
 
@@ -12,7 +12,13 @@ WebView2 **SDK 1.0.4314.35**의 고정 Core/Wpf assembly·x64 Loader 3개와 LIC
 
 먼저 **Microsoft Visual C++ v14 x64 런타임(14.51.36247.0 이상)**을 확인합니다. 없거나 오래되면 [Microsoft 공식 x64 런타임](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)을 직접 설치하세요. 공개 키트에는 이 런타임이 없고 설치 스크립트가 다운로드하거나 설치하지도 않습니다.
 
-정확한 공개 소스에서 새로 만든 키트만 사용하세요. ZIP 전체를 새 고정 로컬 폴더에 풀고 신뢰할 수 있는 별도 경로로 출처·체크섬을 확인한 뒤 `Install-HWPReview.cmd`를 실행합니다. 독립 Setup.exe가 아니라 Windows PowerShell 5.1 스크립트입니다. 코드 서명이나 해시 자체가 게시자 신원을 인증하지 않습니다.
+압축을 풀기 전에 다운로드 폴더의 PowerShell에서 ZIP의 해시를 계산하세요.
+
+```powershell
+Get-FileHash .\HWPReview-win-x64-1.0.0-rc.5.zip -Algorithm SHA256
+```
+
+`SHA256SUMS.txt`에서 같은 파일명의 SHA-256과 출력값이 다르면 실행하지 마세요. 일치하면 ZIP 전체를 새 고정 로컬 폴더에 풀고 그 안의 `Install-HWPReview.cmd`를 실행하세요. 이 명령은 동봉된 Windows PowerShell 5.1 설치 스크립트를 사용합니다. 해시 일치는 게시자 서명이 아닙니다.
 
 설치 대상은 현재 사용자의 `%LOCALAPPDATA%\Programs\HWPReview`이며 시작 메뉴와 HKCU 제거 등록을 준비합니다. 기존 다른 버전·파일·등록은 덮어쓰지 않습니다. 동일 영수증·모든 바이트·등록·바로가기가 맞아야 이미 설치됨으로 끝납니다. 고정 로컬 드라이브 하위 경로만 허용하며 재분석 지점·hardlink·대소문자 구분 폴더·모호한 별칭은 거부합니다.
 

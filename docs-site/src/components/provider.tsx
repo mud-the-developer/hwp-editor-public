@@ -41,7 +41,7 @@ export function Provider({ children }: { children: ReactNode }) {
         links: [
           ['Windows 패키지 설치 가이드', '/docs/installation'],
           ['필수 외부 도구 5종', '/docs/installation/prerequisites'],
-          ['5분 빠른 시작', '/docs/guide/quick-start'],
+          ['첫 문서 열기', '/docs/guide/quick-start'],
           ['한글·OMP 실시간 동기화', '/docs/guide/live-sync'],
           ['문제 해결 & FAQ', '/docs/troubleshooting'],
         ],
