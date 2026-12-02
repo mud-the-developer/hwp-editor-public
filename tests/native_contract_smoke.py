@@ -331,6 +331,9 @@ def run(
         w = project.workspace
         manifest = r.verify_baseline(w)
         report["workspace"] = str(w)
+        if manifest.get("baseline_digest_boundary") != "saveas_return":
+            raise ValueError("Native qualification requires the initial SaveAs digest")
+        report["first_export_hwpx_sha256"] = manifest["baseline_hwpx_sha256"]
         r.hwp_fixed_layout.require_native_profile(w / "baseline.hwpx")
         report["fresh_baseline_reading_order_eligible"] = True
         marker = (

@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -92,6 +93,7 @@ class UsabilityBackendTests(unittest.TestCase):
 
         def export(source, pdf, **kwargs):
             pdf.write_bytes(b"SYNTHETIC PARTIAL EXPORT")
+            kwargs["hwpx"].write_bytes(b"SYNTHETIC FIRST HWPX")
             stopped.append(True)
             return {"native_pages": 1}
 
@@ -156,6 +158,51 @@ class UsabilityBackendTests(unittest.TestCase):
         self.assertEqual(writes[-2:], ["comments.json", "manifest.json"])
         self.assertEqual(events[-1][0], 6)
         self.assertTrue((workspace / "pages/1.png").is_file())
+        manifest = r.read_json(workspace / "manifest.json")
+        self.assertEqual(manifest["baseline_digest_boundary"], "exporter_return")
+        self.assertEqual(manifest["baseline_hwpx_sha256"], r.file_hash(workspace / "native-baseline-copy.hwpx"))
+        self.assertEqual((workspace / "native-roundtrip-copy.hwp").read_bytes(),
+                         (workspace / "roundtrip.hwp").read_bytes())
+
+    def test_no_edit_export_cannot_bless_late_opf_change_with_identical_pdf(self):
+        w = self.root / "opf-drift"
+        with r.fitz.open() as doc:
+            doc.new_page().insert_text((30, 50), "SYNTHETIC")
+            pdf_bytes = doc.tobytes()
+        old = b'<package><spine><itemref idref="header" linear="yes"/></spine></package>'
+        new = old.replace(b'"yes"', b'"no"')
+
+        def package(path, opf):
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("Contents/content.hpf", opf)
+
+        def export(source, pdf, **extra):
+            pdf.write_bytes(pdf_bytes)
+            if "hwpx" in extra:
+                package(extra["hwpx"], old)
+            else:
+                self.assertEqual(source, w / "native-baseline-copy.hwpx")
+                package(source, new)  # Simulate an implicit native write to the file it opened.
+                extra["hwp"].write_bytes(b"ROUNDTRIP")
+            return {"native_pages": 1}
+
+        with self.assertRaisesRegex(ValueError, "사본"):
+            r.prepare(self.source, w, exporter=export)
+        with zipfile.ZipFile(w / "baseline.hwpx") as archive:
+            self.assertEqual(archive.read("Contents/content.hpf"), old)
+        self.assertEqual((w / "baseline.pdf").read_bytes(), (w / "roundtrip.pdf").read_bytes())
+        self.assertFalse((w / "manifest.json").exists())
+
+    def test_last_progress_cannot_substitute_a_baseline_under_the_ready_marker(self):
+        w = self.root / "late"
+
+        def replace(step, message):
+            if step == 6:
+                (w / "baseline.hwpx").write_bytes(b"LATE REPLACEMENT")
+
+        with self.assertRaises((OSError, ValueError)):
+            self.fake_pipeline(w, progress=replace)
+        self.assertFalse((w / "manifest.json").exists())
 
     def test_cancel_before_publish_preserves_previews_without_ready_marker(self):
         workspace = self.root / "last-cancel"
