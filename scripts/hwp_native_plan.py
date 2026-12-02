@@ -46,7 +46,19 @@ def require_yes_spine(raw):
     if package.tag != OPF + "package" or len(spines) != 1 or not len(spines[0]):
         raise ValueError("Reading-order preservation unverified: ambiguous OPF spine; no Native binding")
     refs = list(spines[0])
-    if any(node.tag != OPF + "itemref" or not node.get("idref") or node.get("linear") not in (None, "yes") for node in refs) or len({node.get("idref") for node in refs}) != len(refs):
+    for node in refs:
+        linear = node.get("linear")
+        if node.tag == OPF + "itemref" and node.get("idref") and linear not in (None, "yes"):
+            # Report only the resolved role and a bounded token, never document strings.
+            items = [i for i in package.findall(OPF + "manifest/" + OPF + "item")
+                     if i.get("id") == node.get("idref")]
+            href = items[0].get("href", "") if len(items) == 1 else ""
+            role = ("header" if href in ("header.xml", "Contents/header.xml") else
+                    "body" if re.fullmatch(r"(?:Contents/)?section[0-9]+\.xml", href) else "unknown")
+            value = "no" if linear == "no" else "unknown"
+            raise ValueError("Reading-order preservation unverified for NO/unknown spine metadata; "
+                             f"role={role}, linear={value}; no Native binding")
+    if any(node.tag != OPF + "itemref" or not node.get("idref") for node in refs) or len({node.get("idref") for node in refs}) != len(refs):
         raise ValueError("Reading-order preservation unverified for NO/unknown spine metadata; no Native binding")
 
 

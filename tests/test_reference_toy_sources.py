@@ -243,7 +243,8 @@ class ReferenceToyTests(unittest.TestCase):
             patch.object(m.security, "registered_security_module", return_value={}),
             patch.object(m.p, "import_hwp", return_value=project),
             patch.object(m.p, "prepare_project", side_effect=prepared),
-            patch.object(m.r, "verify_baseline", return_value={}),
+            patch.object(m.r, "verify_baseline", return_value={
+                "baseline_digest_boundary": "saveas_return", "baseline_hwpx_sha256": "1" * 64}),
             patch.object(
                 m.r.hwp_fixed_layout,
                 "require_native_profile",
@@ -268,6 +269,7 @@ class ReferenceToyTests(unittest.TestCase):
             (output / "TOY-ONLY-contract-verification.json").read_text(encoding="utf-8")
         )
         self.assertTrue(report["source_reference_copy"])
+        self.assertEqual(report["first_export_hwpx_sha256"], "1" * 64)
         self.assertEqual(report["status"], "blocked")
         self.assertFalse((workspace / "approved-plan.json").exists())
         self.assertEqual(self.sources[3].read_bytes(), self.data[3])

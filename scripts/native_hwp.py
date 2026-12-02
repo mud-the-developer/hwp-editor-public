@@ -14,6 +14,9 @@ from hwp_native_owner import owned_session
 def export(
     source: Path, pdf: Path, hwpx: Path | None = None, hwp: Path | None = None
 ) -> dict:
+    from hwp_project import saveas_digest
+
+    hashes = {}
     with owned_session((source, pdf, hwpx, hwp)) as app:
         security = register_security_module(app)
         if not app.Open(str(source.resolve()), "", "versionwarning:false"):
@@ -33,7 +36,9 @@ def export(
                 raise RuntimeError(
                     f"Hancom reported success without a nonempty {fmt} file."
                 )
+            hashes[fmt] = saveas_digest(target)
         return {
+            "saveas_sha256": hashes,
             "native_pages": pages,
             "hancom_version": str(app.Version),
             "security_module": security,

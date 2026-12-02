@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 from collections import Counter, OrderedDict
+from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 import hashlib
 import html
@@ -571,9 +572,7 @@ def map_anchors(anchors: list[dict], pdf: Path) -> tuple[list[dict], list[dict]]
 def prepare(
     source: Path, workspace: Path, *, exporter=None, progress=None, cancelled=None
 ) -> dict:
-    # Desktop preparation supplies a THREE-PHASE, NO-EDIT exporter. The default
-    # Native apply/export entry point remains blocked in frozen apps.
-    export = native_export if exporter is None else exporter
+    from hwp_setup import _unlinked
 
     def checkpoint(step, message):
         if cancelled is not None and cancelled():
@@ -586,7 +585,7 @@ def prepare(
             progress(step, message)
 
     checkpoint(0, "원본과 저장 위치 확인")
-    source, workspace = source.resolve(), workspace.resolve()
+    source, workspace = _unlinked(source).resolve(), _unlinked(workspace).resolve()
     if workspace.exists():
         raise FileExistsError(
             "Use a NEW workspace; existing baselines are never overwritten"
@@ -597,21 +596,55 @@ def prepare(
         workspace / "preparing.json",
         {"source": str(source), "source_audit": source_audit},
     )
+    with ExitStack() as locks:
+        return _prepare_exports(source, workspace, source_audit, exporter, checkpoint, locks)
+
+
+def _prepare_exports(source, workspace, source_audit, exporter, checkpoint, locks):
+    from hwp_project import BaselineExporter, _checked_digest, _file_identity, preparation_input
+    from hwp_setup import _locked_read, _regular
+
+    export = native_export if exporter is None else exporter
+    worker = isinstance(export, BaselineExporter)
+    pins = {}
+
+    def bind(path, expected):
+        stream = locks.enter_context(_locked_read(path))
+        actual = _checked_digest(path, stream)
+        if expected is not None and expected != actual:
+            raise ValueError("최초 내보내기 또는 원본 해시와 준비 파일이 다릅니다.")
+        pins[path] = (actual, stream)
+
+    def phase(number, source_path, pdf_name, **extra):
+        pdf = workspace / pdf_name
+        expected = pins[source_path][0]
+        # The frozen worker owns its copy. Source exporters get an exclusive copy here.
+        input_context = (nullcontext(source_path) if worker else
+                         preparation_input(workspace, number, source_path, expected))
+        with input_context as input_path:
+            result = export(input_path, pdf, **extra)
+            if worker and (result.get("input_sha256") != expected
+                           or result.get("input_format") != ("HWP", "HWPX", "HWP")[number]):
+                raise ValueError("준비 worker가 확인한 입력이 이전 단계와 다릅니다.")
+            outputs = (pdf, *extra.values())
+            hashes = result.get("saveas_sha256")
+            if hashes is not None or worker or export is native_export:
+                if (not isinstance(hashes, dict) or set(hashes) != {p.suffix[1:].upper() for p in outputs}
+                        or any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
+                               for v in hashes.values())):
+                    raise ValueError("준비 worker의 최초 내보내기 해시가 없거나 잘못되었습니다.")
+            for path in outputs:
+                bind(path, hashes[path.suffix[1:].upper()] if hashes is not None else None)
+            return result
+
+    bind(source, source_audit["sha256"])
     checkpoint(1, "한글로 원본 미리보기 만들기")
-    native = export(
-        source, workspace / "baseline.pdf", hwpx=workspace / "baseline.hwpx"
-    )
-    if file_hash(source) != source_audit["sha256"]:
-        raise ValueError("Source changed during conversion")
+    native = phase(0, source, "baseline.pdf", hwpx=workspace / "baseline.hwpx")
     checkpoint(2, "수정 없는 저장·재개방 확인")
-    export(
-        workspace / "baseline.hwpx",
-        workspace / "roundtrip.pdf",
-        hwp=workspace / "roundtrip.hwp",
-    )
+    phase(1, workspace / "baseline.hwpx", "roundtrip.pdf", hwp=workspace / "roundtrip.hwp")
     # Check the actual persisted HWP, not merely the exporting application's buffer.
     checkpoint(3, "저장된 한글 파일 다시 열기")
-    export(workspace / "roundtrip.hwp", workspace / "roundtrip-reopened.pdf")
+    phase(2, workspace / "roundtrip.hwp", "roundtrip-reopened.pdf")
     checkpoint(4, "페이지·글자·그림 보존 검사")
     check = compare_pdfs(
         workspace / "baseline.pdf", workspace / "roundtrip-reopened.pdf"
@@ -653,8 +686,9 @@ def prepare(
         "workspace_id": secrets.token_hex(16),
         "source": str(source),
         "source_audit": source_audit,
-        "baseline_hwpx_sha256": file_hash(workspace / "baseline.hwpx"),
-        "baseline_pdf_sha256": file_hash(workspace / "baseline.pdf"),
+        "baseline_hwpx_sha256": pins[workspace / "baseline.hwpx"][0],
+        "baseline_pdf_sha256": pins[workspace / "baseline.pdf"][0],
+        "baseline_digest_boundary": "saveas_return" if worker or export is native_export else "exporter_return",
         "hancom": native,
         "objects": counts,
         "pages": pages,
@@ -668,9 +702,12 @@ def prepare(
         workspace / "comments.json",
         {"workspace_id": manifest["workspace_id"], "comments": []},
     )
+    checkpoint(6, "최종 기준 자료 확인")
+    for path, (digest, stream) in pins.items():
+        if (_file_identity(_regular(path).stat()) != _file_identity(os.fstat(stream.fileno()))
+                or (os.name != "nt" and _checked_digest(path, stream) != digest)):
+            raise ValueError("준비 완료 전에 기준 자료가 변경되었습니다.")
     write_json(workspace / "manifest.json", manifest)
-    if progress is not None:
-        progress(6, "검토 준비 완료")
     return {
         "workspace": str(workspace),
         "pages": len(pages),

@@ -82,6 +82,21 @@ class ReadingOrderPreflightTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises((ValueError, ET.ParseError)):
                 native.require_yes_spine(raw)
 
+    def test_first_export_refusal_reports_only_a_resolved_role_and_bounded_value(self):
+        for href, value, role, token in (
+            ("Contents/header.xml", "no", "header", "no"),
+            ("Contents/section0.xml", "no", "body", "no"),
+            ("Contents/header.xml", "PRIVATE" * 100, "header", "unknown"),
+            ("private/foreign", "no", "unknown", "no"),
+        ):
+            raw = (f'<package xmlns="{native.OPF[1:-1]}"><manifest><item id="arbitrary" href="{href}"/>'
+                   f'</manifest><spine><itemref idref="arbitrary" linear="{value}"/></spine></package>').encode()
+            with self.subTest(role=role, token=token), self.assertRaises(ValueError) as refused:
+                native.require_yes_spine(raw)
+            self.assertIn(f"role={role}, linear={token}", str(refused.exception))
+            self.assertNotIn("PRIVATE", str(refused.exception))
+            self.assertNotIn("arbitrary", str(refused.exception))
+
     def test_no_profile_still_allows_readonly_proposal_validation(self):
         w, _, _, plan, _, _ = self.stage(hpf("no"))
         before = self.hashes(w)
