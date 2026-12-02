@@ -61,9 +61,9 @@ def host_env():
     return env
 
 
-def command(args, **kwargs):
+def command(args, *, timeout=60, **kwargs):
     return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          encoding='utf-8', errors='replace', check=True, timeout=60, env=host_env(), **kwargs).stdout.strip()
+                          encoding='utf-8', errors='replace', check=True, timeout=timeout, env=host_env(), **kwargs).stdout.strip()
 
 
 def git(c, *args):
@@ -139,7 +139,73 @@ def candidate(c, run, sha, step, *args):
         require(status == 0, f'{step} failed ({status}); see {f.name}')
 
 
-def prepare(c, run, sha):
+def current_clean_main(c, sha):
+    require(main_sha(c) == sha and git(c, 'symbolic-ref', '--short', 'HEAD') == 'main'
+            and git(c, 'rev-parse', 'HEAD') == sha
+            and not git(c, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'),
+            'Expected the clean, locally accepted current public main')
+
+
+def clean_run_checkout(c, run, sha):
+    src = run / 'src'
+    private = {**c, 'repo': str(src)}
+    require(src.resolve(strict=True) == src and Path(git(private, 'rev-parse', '--show-toplevel')) == src
+            and git(private, 'rev-parse', 'HEAD') == sha
+            and not git(private, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
+            and not git(private, 'ls-files', '--others', '--', 'scripts'),
+            'Changed private checkout or unexpected import in release scripts')
+    # Read executable sources against the accepted commit, not the private index
+    # (which can hide worktree changes via assume-unchanged/skip-worktree).
+    for entry in git(c, 'ls-tree', '-rz', sha, '--', 'scripts').split('\0'):
+        if not entry:
+            continue
+        header, name = entry.split('\t', 1)
+        mode, kind, oid = header.split()
+        path = src / name
+        require(mode in ('100644', '100755') and kind == 'blob' and path.resolve(strict=True) == path
+                and path.is_file() and path.stat().st_nlink == 1, 'Unexpected release script path')
+        contents = path.read_bytes()
+        h = hashlib.sha1(f'blob {len(contents)}\0'.encode('ascii'), usedforsecurity=False)
+        h.update(contents)
+        require(h.hexdigest() == oid, 'Release script bytes differ from accepted commit: ' + name)
+
+
+def install_built(c, run, sha, row, built_sha256=None):
+    require(not os.path.lexists(run / 'smoke'), 'Existing installation evidence; no retry')
+    state(run, sha, 'installing', exe_sha256=row['exe_sha256'])
+    proof = ('--built-sha256', built_sha256) if built_sha256 is not None else ()
+    candidate(c, run, sha, 'install', *proof)
+    receipt = load(run / 'smoke' / 'installed-smoke.json')
+    require(receipt.get('contract') == 'hwp-installed-smoke-v1'
+            and all(receipt.get(k) == row[k] for k in ('exe_sha256', 'kit_sha256')),
+            'Missing or mismatched installed smoke receipt')
+    state(run, sha, 'awaiting_native', exe_sha256=row['exe_sha256'], kit_sha256=row['kit_sha256'])
+
+
+def install_held(c, run, sha):
+    saved = load(run / 'state.json')
+    require(saved.get('commit') == sha and saved.get('stage') == 'awaiting_install', 'No matching held build')
+    current_clean_main(c, sha)
+    row = identity(run, sha)
+    require(saved.get('built_sha256') == digest(run / 'built.json')
+            and all(saved.get(k) == row[k] for k in ('exe_sha256', 'kit_sha256')), 'Held build identity changed')
+    require(not any(os.path.lexists(run / n) for n in ('smoke', 'install.log', 'install-temp', 'failure.log')),
+            'Existing installation attempt; no retry')
+    clean_run_checkout(c, run, sha)
+    # Unlike candidate(), this read-only probe creates no stage log, temp or receipt.
+    try:
+        command([c['python'], '-B', '-X', 'utf8', str(run / 'src/scripts/release_candidate.py'),
+                 'check-install', sha, '--built-sha256', saved['built_sha256']], cwd=run / 'src', timeout=300)
+    except subprocess.CalledProcessError as error:
+        raise ValueError('Install not started; held build retained: ' + error.stderr.strip()) from error
+    current_clean_main(c, sha)
+    # Pass the held digest to the actual install child as well as to the probe.
+    guarded(run, sha, lambda: install_built(c, run, sha, row, saved['built_sha256']))
+
+
+def prepare(c, run, sha, *, build_only=False):
+    if build_only:
+        current_clean_main(c, sha)
     require(accepted(c, sha), 'Commit not present in locally accepted main')
     run.mkdir()
     state(run, sha, 'building')
@@ -149,9 +215,12 @@ def prepare(c, run, sha):
     command([c['git'], '-C', str(src), '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=NUL', 'checkout', '--detach', sha])
     candidate(c, run, sha, 'prepare')
     row = identity(run, sha)
-    state(run, sha, 'installing', exe_sha256=row['exe_sha256'])
-    candidate(c, run, sha, 'install')
-    state(run, sha, 'awaiting_native', exe_sha256=row['exe_sha256'], kit_sha256=row['kit_sha256'])
+    if build_only:
+        current_clean_main(c, sha)
+        state(run, sha, 'awaiting_install', exe_sha256=row['exe_sha256'], kit_sha256=row['kit_sha256'],
+              built_sha256=digest(run / 'built.json'))
+    else:
+        install_built(c, run, sha, row)
 
 
 def qualify(c, run, sha, exe_sha):
@@ -280,9 +349,19 @@ def observe_pages(c, run, sha, saved):
 def tick(c, home):
     head = main_sha(c)
     cursor = home / 'since.json'
-    query = urlencode({'branch': 'main', 'event': 'push', 'created': '>=' + load(cursor), 'per_page': 100})
+    since = load(cursor)
+    query = urlencode({'branch': 'main', 'event': 'push', 'created': '>=' + since, 'per_page': 100})
     pages = json.loads(gh(c, 'api', '--paginate', '--slurp', f'repos/{REPO}/actions/workflows/check.yml/runs?{query}'))
     rows = sorted((r for p in pages for r in p['workflow_runs']), key=lambda r: (r['created_at'], r['id']))
+    # A manually prepared current SHA may predate this host's cursor. Revisit
+    # only its exact push after qualification, never backfill unrelated builds.
+    current = home / head[:12] / 'state.json'
+    if not any(r['head_sha'] == head for r in rows) and current.is_file():
+        saved = load(current)
+        if saved['commit'] == head and saved['stage'] in ('qualified', 'pages_requested'):
+            exact = api(c, 'actions/workflows/check.yml/runs?' + urlencode(
+                {'branch': 'main', 'event': 'push', 'head_sha': head, 'per_page': 1}))
+            rows.extend(r for r in exact['workflow_runs'] if r['head_sha'] == head)
     for r in rows:
         sha = r['head_sha']
         require(FULL.fullmatch(sha), 'Unexpected public SHA')
@@ -298,9 +377,10 @@ def tick(c, home):
                 guarded(run, sha, lambda: publish(c, run, sha, r['id']))
             elif sha == head and s['stage'] == 'pages_requested':
                 guarded(run, sha, lambda: observe_pages(c, run, sha, s))
-            elif sha == head and s['stage'] == 'awaiting_native':
-                break  # Revisit this SHA after the operator's exact TOY trial.
-        save(cursor, r['created_at'])  # Inclusive; local state makes repeated same-second runs harmless.
+            elif sha == head and s['stage'] in ('awaiting_install', 'awaiting_native'):
+                break  # The operator, not a tick, initiates the next step.
+        if r['created_at'] >= since:
+            save(cursor, r['created_at'])  # Inclusive; never rewind for an explicit held build.
 
 
 def guarded(run, sha, operation):
@@ -352,13 +432,15 @@ def enable(args, home):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
-    for name in ('enable', 'watch', 'tick', 'prepare', 'qualify', 'status'):
+    for name in ('enable', 'watch', 'tick', 'prepare', 'install', 'qualify', 'status'):
         p = commands.add_parser(name)
         p.add_argument('--home', type=Path, required=True)
         if name == 'enable':
             for key in ('repo', 'upstream', 'wrappers'):
                 p.add_argument('--' + key, type=Path, required=True)
-        if name in ('prepare', 'qualify'):
+        if name == 'prepare':
+            p.add_argument('--build-only', action='store_true', help='Build once and hold the exact kit for explicit install')
+        if name in ('prepare', 'install', 'qualify'):
             p.add_argument('--commit', required=True)
         if name == 'qualify':
             p.add_argument('--new-unsigned-toys-for', metavar='EXE_SHA256', required=True)
@@ -390,8 +472,10 @@ def main():
         require(FULL.fullmatch(sha), 'Full commit required')
         run = home / sha[:12]
         if args.action == 'prepare':
-            require(not run.exists(), 'Existing run: no automatic retry or rebuild')
-            guarded(run, sha, lambda: prepare(c, run, sha))
+            require(not os.path.lexists(run), 'Existing run: no automatic retry or rebuild')
+            guarded(run, sha, lambda: prepare(c, run, sha, build_only=args.build_only))
+        elif args.action == 'install':
+            install_held(c, run, sha)
         else:
             require(load(run / 'state.json')['stage'] == 'awaiting_native' and identity(run, sha)['exe_sha256'] == args.new_unsigned_toys_for,
                     'No matching waiting candidate')

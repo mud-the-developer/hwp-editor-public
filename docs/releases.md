@@ -31,6 +31,22 @@ $homeDir = "$env:LOCALAPPDATA\HWPReviewDelivery"
 
 `stopped`이면 `$homeDir\<커밋앞12자리>\state.json`, `failure.log`, 해당 단계 로그를 확인하세요. 재실행·강제 종료·이력 삭제는 자동으로 하지 않습니다. `published` 이후의 실패는 이미 공개된 릴리스를 취소하지 않으며 이전 Pages를 유지합니다. Pages만 실패했고 그 커밋이 여전히 공개 `main`이면 `gh workflow run docs.yml --ref main -f tag=<게시된태그> -f commit=<전체커밋> --repo mud-the-developer/hwp-editor-public`으로 **같은 공개 파일**을 재검증할 수 있습니다. 로그인 시 자동 시작을 끄려면 Windows 시작프로그램에서 위 바로가기를 비활성화하세요.
 
+### 설치할 화면이 아직 준비되지 않았을 때
+
+이미 구성한 운영 환경에서는 아래 두 명령을 분리해 실행할 수 있습니다. 자동 감시는 켤 필요가 없습니다. 두 단계 모두 검토한 로컬 `main`이 변경 없이 공개 `main`과 일치해야 합니다. `$sha`는 그 커밋의 전체 SHA입니다.
+
+```powershell
+& $python scripts\release_host.py prepare --build-only --home $homeDir --commit $sha
+```
+
+`awaiting_install`이면 정제된 ZIP과 EXE의 해시가 고정된 상태입니다. 같은 계정에서 잠금을 푼 일반 데스크톱에 접속한 뒤, **같은** `$homeDir`와 `$sha`로 실행하세요. 새로 빌드하지 않습니다.
+
+```powershell
+& $python scripts\release_host.py install --home $homeDir --commit $sha
+```
+
+데스크톱 사전 확인에서 거부되면 실제 설치를 시작하지 않고 대기 상태를 유지합니다. 실제 설치를 시작한 뒤 실패하면 `stopped`이며 재시도하지 않습니다. 설치·실행·정상 종료 영수증이 일치해야 `awaiting_native`로 넘어갑니다. 두 명령은 한글 시험·게시·Pages를 시작하지 않습니다. 이후 한글 시험은 위의 해시별 별도 승인 절차를 따릅니다.
+
 ## 게시된 버전의 새 PC 설치·실행 검사
 
 게시 전 운영 PC 검사와 별개로, [Published Windows recipient check](https://github.com/mud-the-developer/hwp-editor-public/actions/workflows/recipient.yml)는 **릴리스가 게시될 때마다** 사전 릴리스를 포함해 새 GitHub 호스팅 Windows x64 VM 한 대에서 실행합니다. 기존 릴리스는 Actions에서 **Run workflow → main → 게시 태그**로 한 번 요청합니다. 예: `v1.0.0-rc.5-build.f83ffb94805d`. `main`, `latest`, 임의 커밋이나 URL은 설치 입력이 아닙니다. 기존 푸시 CI·제작·한글 검수·Pages는 그대로입니다. 검사 실패는 게시를 취소하거나 다른 버전을 대신 시험하지 않습니다.

@@ -195,7 +195,9 @@ class NativePayloadTests(unittest.TestCase):
             payload.verify_payload(self.directory)
 
     def test_copied_sdk_or_terminal_bytes_cannot_mix_source_even_with_manifest_rehash(self):
-        for name in ("Microsoft.Web.WebView2.Core.dll", "terminal/vendor/xterm/xterm.js", "bridge/omp-bridge.mjs", "viewer/vendor/rhwp/rhwp.js", "viewer/vendor/rhwp/rhwp_bg.wasm", "viewer/svg-safety.js", "hwpx-renderer-dependencies.json"):
+        for name in ("Microsoft.Web.WebView2.Core.dll", "terminal/vendor/xterm/xterm.js", "bridge/omp-bridge.mjs",
+                     "bridge/omp-hwpx-edit.mjs", "viewer/vendor/rhwp/rhwp.js", "viewer/vendor/rhwp/rhwp_bg.wasm",
+                     "viewer/svg-safety.js", "hwpx-renderer-dependencies.json"):
             with self.subTest(name=name):
                 target = self.directory / name
                 original = target.read_bytes()

@@ -1,8 +1,12 @@
 # 현재 상태
 
-## 현재 공개 설치본: rc.5
+## 설치본의 빌드 태그 확인하기
 
-[Windows x64 사전 릴리스 `v1.0.0-rc.5-build.f83ffb94805d`](https://github.com/mud-the-developer/hwp-editor-public/releases/tag/v1.0.0-rc.5-build.f83ffb94805d)의 제작 커밋은 `f83ffb94805dd78ee80bc35ab1139baf3cea9c99`입니다. 설치본의 기준은 `main`이나 GitHub가 생성한 소스 ZIP이 아니라 이 태그의 **Assets**입니다.
+[공개 릴리스 목록](https://github.com/mud-the-developer/hwp-editor-public/releases)에서 설치할 빌드 태그를 고르세요. 같은 제품 버전 안에서도 커밋과 체크섬은 빌드마다 다릅니다. `main`의 HWPX 오프라인 편집 기능을 이전 설치본의 기능으로 간주하지 마세요.
+
+### 공개 빌드 기록: rc.5 (`f83ffb94805d`)
+
+[Windows x64 사전 릴리스 `v1.0.0-rc.5-build.f83ffb94805d`](https://github.com/mud-the-developer/hwp-editor-public/releases/tag/v1.0.0-rc.5-build.f83ffb94805d)의 제작 커밋은 `f83ffb94805dd78ee80bc35ab1139baf3cea9c99`입니다. 아래 해시와 검증은 이 태그의 **Assets**에만 해당합니다. 이 빌드에는 `--hwpx-edit`가 없습니다.
 
 - **설치 파일**: `HWPReview-win-x64-1.0.0-rc.5.zip`의 SHA-256은 `682cc2d742426a14bedfd51e39168e579adc2edf9b29a7da74eb34289a5c0dfd`입니다. [설치 안내](desktop-app.md#이-키트로-설치하기)에 따라 같은 릴리스의 `SHA256SUMS.txt`와 대조하세요.
 - **제작 자료**: `RELEASE-MANIFEST.json`에서 커밋과 EXE 해시를 확인하세요. 앱 입력 ZIP, 대응 소스 ZIP, `SOURCE-MATERIALS.txt`도 같은 태그에서 제공합니다.
