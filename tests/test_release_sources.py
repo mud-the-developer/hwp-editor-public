@@ -169,6 +169,31 @@ class ReleaseSourcesTests(unittest.TestCase):
         self.assertNotIn(str(self.root), json.dumps(manifest))
         self.assertEqual(manifest["qualification"]["native_evidence_schemas"], [1, 3, 4])
 
+    def test_delayed_install_preflight_checks_original_exe_and_exact_transport(self):
+        import release_candidate as candidate
+        import release_install_smoke as smoke
+
+        dist, build, _ = self.prepare_public_fixture()
+        dist = dist.rename(self.root / "distribution")
+        kit = dist / "installer" / WINDOWS
+        row = {"commit": COMMIT.lower(), "candidate": "build/stamp/checked-release", "version": VERSION,
+               "kit_sha256": source.sha256(kit), "exe_sha256": build["executable_sha256"]}
+        with (patch.object(smoke, "_interactive") as desktop,
+              patch.object(candidate.public, "validate", return_value=(self.candidate, build)) as validate,
+              patch.object(smoke, "run", side_effect=AssertionError("preflight installed anything"))):
+            candidate.check_install(self.root, row)
+            desktop.assert_called_once()
+            validate.assert_called_once_with(candidate.ROOT / row["candidate"], row["commit"], release.PUBLIC_REPOSITORY)
+            for p in (kit, self.candidate / "HWPReview.exe"):
+                with self.subTest(changed=p.name):
+                    original = p.read_bytes()
+                    p.write_bytes(original + b"changed")
+                    with self.assertRaises((ValueError, zipfile.BadZipFile)):
+                        candidate.check_install(self.root, row)
+                    p.write_bytes(original)
+            with self.assertRaisesRegex(ValueError, "inside the per-commit checkout"):
+                candidate.check_install(self.root, {**row, "candidate": "../other/checked-release"})
+
     def test_public_distribution_rejects_swapped_candidate_input_commit_and_transport(self):
         dist, build, _ = self.prepare_public_fixture()
         kit = source.sha256(dist / "installer" / WINDOWS)
