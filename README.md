@@ -2,6 +2,8 @@
 
 HWP Editor는 Windows에서 한글 문서의 저장본을 미리보고 이전 버전과 비교하는 데스크톱 앱입니다. 왼쪽에는 문서 미리보기, 오른쪽에는 oh-my-pi(OMP) 터미널이 열립니다. 미리보기에는 한컴 한글이나 AI 로그인이 필요하지 않습니다.
 
+소스 코드·문서·이슈·수정 제안은 [이 공개 저장소](https://github.com/mud-the-developer/hwp-editor-public)에서 관리합니다.
+
 [Windows x64 사전 릴리스 받기](https://github.com/mud-the-developer/hwp-editor-public/releases/tag/v1.0.0-rc.5-build.f83ffb94805d) · [저장소 설치 안내](docs/desktop-app.md#이-키트로-설치하기) · [문서 지도](docs/README.md) · [웹 설치 설명서](https://mud-the-developer.github.io/hwp-editor-public/docs/installation/)
 
 ## Windows에 설치하기
