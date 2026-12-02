@@ -35,6 +35,22 @@ def prepare(run, commit):
     record(run / 'built.json', identity)
 
 
+def check_install(run, identity):
+    from release_install_smoke import _interactive
+    from hwp_release_sources import _distribution
+
+    _interactive()  # Do not consume the held build on a locked/disconnected desktop.
+    relative = Path(identity['candidate'])
+    if (len(relative.parts) != 3 or relative.parts[0] != 'build' or relative.name != 'checked-release'
+            or relative.parts[1] in ('.', '..')):
+        raise ValueError('Expected a checked candidate inside the per-commit checkout')
+    candidate, build = public.validate(ROOT / relative, identity['commit'], PUBLIC_REPOSITORY)
+    if (build['version'] != identity['version'] or digest(candidate / 'HWPReview.exe') != identity['exe_sha256']):
+        raise ValueError('Held candidate executable or version changed')
+    _distribution(candidate, public.directory(run / 'distribution'), build, identity['commit'],
+                  identity['kit_sha256'], identity['exe_sha256'])
+
+
 def install(run, identity):
     from release_install_smoke import run as smoke
 
@@ -90,20 +106,28 @@ def native(run, identity, consent_digest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('step', choices=('prepare', 'install', 'native', 'assets'))
+    parser.add_argument('step', choices=('prepare', 'check-install', 'install', 'native', 'assets'))
     parser.add_argument('commit')
     parser.add_argument('--new-unsigned-toys-for', metavar='EXE_SHA256')
+    parser.add_argument('--built-sha256', help='Exact held identity required by the operator host')
     parser.add_argument('--upstream', type=Path)
     args = parser.parse_args()
+    if args.built_sha256 is not None and args.step not in ('check-install', 'install'):
+        parser.error('--built-sha256 is only for a held install')
     run = ROOT.parent
     if (ROOT.name != 'src' or run.name != args.commit[:12]
             or public.git('rev-parse', 'HEAD').decode().strip() != args.commit):
         parser.error('Expected the exact private per-commit checkout')
     if args.step == 'prepare':
         return prepare(run, args.commit)
-    identity = json.loads((run / 'built.json').read_bytes())
+    raw = (run / 'built.json').read_bytes()
+    if args.built_sha256 is not None and hashlib.sha256(raw).hexdigest() != args.built_sha256:
+        raise ValueError('Held build identity changed before install')
+    identity = json.loads(raw)
     if identity['commit'] != args.commit:
         raise ValueError('Candidate commit changed')
+    if args.step == 'check-install':
+        return check_install(run, identity)
     if args.step == 'install':
         return install(run, identity)
     receipt = json.loads((run / 'smoke/installed-smoke.json').read_bytes())
