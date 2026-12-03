@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -277,6 +278,97 @@ class LiveWorkspaceSyncTests(unittest.TestCase):
         self.assertEqual(restored_orig["sha256"], self.base_sha)
         self.assertEqual(self.doc.read_bytes(), self.base_bytes)
         self.assertEqual(orig_path.read_bytes(), self.base_bytes)
+
+    def test_restore_refuses_competing_write_during_pre_restore_backup(self):
+        previous = _mutate_hwpx(self.base_bytes, "", "BEFORE RESTORE")
+        previous_sha = hashlib.sha256(previous).hexdigest()
+        append = workspace._append_checkpoint
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                doc = self.root / f"restore-{replace}.hwpx"
+                doc.write_bytes(self.base_bytes)
+                opened = workspace.open_live_document(self.root, doc)
+                doc.write_bytes(previous)
+                # Identical bytes on a different inode must also invalidate the restore.
+                external = previous if replace else _mutate_hwpx(previous, "BEFORE RESTORE", "EXTERNAL SAVE")
+
+                def append_with_competing_save(*args, reason):
+                    if reason == "pre-restore":
+                        if replace:
+                            replacement = self.root / "external-save.tmp"
+                            replacement.write_bytes(external)
+                            replacement.replace(doc)
+                        else:
+                            doc.write_bytes(external)
+                    return append(*args, reason=reason)
+
+                with patch.object(workspace, "_append_checkpoint", side_effect=append_with_competing_save):
+                    with self.assertRaisesRegex(ValueError, "작업 파일이 바뀌어"):
+                        workspace.restore_live_checkpoint(self.root, doc, "original", expected_sha256=self.base_sha)
+
+                self.assertEqual(doc.read_bytes(), external)
+                history = workspace.list_live_checkpoints(self.root, doc)
+                self.assertEqual(history["original_sha256"], self.base_sha)
+                self.assertEqual(Path(opened["original_path"]).read_bytes(), self.base_bytes)
+                self.assertEqual(
+                    [(row["reason"], row["sha256"]) for row in history["checkpoints"]],
+                    [("initial", self.base_sha), ("pre-restore", previous_sha)],
+                )
+                backup = workspace.read_live_checkpoint(self.root, doc, history["checkpoints"][-1]["id"])
+                self.assertEqual(Path(backup["file_path"]).read_bytes(), previous)
+
+    def test_restore_and_history_writers_respect_occupied_edit_reservation(self):
+        opened = workspace.open_live_document(self.root, self.doc)
+        previous = _mutate_hwpx(self.base_bytes, "", "NOT RESTORED")
+        self.doc.write_bytes(previous)
+
+        with workspace._edit_reservation(self.doc):
+            for operation, args in (
+                (workspace.restore_live_checkpoint, ("original",)),
+                (workspace.open_live_document, ()),
+                (workspace.record_live_checkpoint, ()),
+            ):
+                with self.subTest(operation=operation), self.assertRaisesRegex(ValueError, "다른 편집"):
+                    operation(self.root, self.doc, *args)
+
+        self.assertEqual(self.doc.read_bytes(), previous)
+        self.assertEqual(workspace.list_live_checkpoints(self.root, self.doc)["checkpoints"], opened["checkpoints"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX process-exit locking")
+    def test_abrupt_helper_exit_does_not_block_reopening_or_editing(self):
+        code = ("import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                "from hwp_workspace import _edit_reservation\n"
+                "with _edit_reservation(Path(sys.argv[2])): os._exit(27)")
+        proc = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(SCRIPTS), str(self.doc)],
+                              timeout=10, capture_output=True)
+        self.assertEqual(proc.returncode, 27, proc.stderr)
+        self.assertEqual(workspace.open_live_document(self.root, self.doc)["sha256"], self.base_sha)
+        plan = workspace.preview_live_phrase(self.root, self.doc, "", "편집 재개")
+        workspace.edit_live_phrase(self.root, self.doc, "", "편집 재개", expected_sha256=self.base_sha,
+                                   expected_result_sha256=plan["sha256"])
+        self.assertEqual(hashlib.sha256(self.doc.read_bytes()).hexdigest(), plan["sha256"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX write-range lock semantics")
+    def test_edit_on_a_filesystem_requiring_writable_regular_file_locks(self):
+        import errno
+        import fcntl
+        import stat
+
+        flock = fcntl.flock
+
+        def write_range_lock(fd, operation):
+            if (not stat.S_ISREG(os.fstat(fd).st_mode)
+                    or (fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE) == os.O_RDONLY):
+                raise OSError(errno.EBADF, "An exclusive lock requires a write-open regular file")
+            return flock(fd, operation)
+
+        with patch.object(fcntl, "flock", side_effect=write_range_lock):
+            opened = workspace.open_live_document(self.root, self.doc)
+            plan = workspace.preview_live_phrase(self.root, self.doc, "", "변경 결과")
+            workspace.edit_live_phrase(self.root, self.doc, "", "변경 결과", expected_sha256=opened["sha256"],
+                                       expected_result_sha256=plan["sha256"])
+        self.assertEqual(hashlib.sha256(self.doc.read_bytes()).hexdigest(), plan["sha256"])
+        self.assertEqual(Path(opened["original_path"]).read_bytes(), self.base_bytes)
 
     def test_protected_file_cannot_be_opened_or_created_live(self):
         protected_folder = self.root / "example"

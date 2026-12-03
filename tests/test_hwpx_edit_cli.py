@@ -153,10 +153,24 @@ class HwpxEditCliTests(unittest.TestCase):
             return publish(temp, dest)
 
         with patch.object(workspace, "_publish_fresh", side_effect=concurrent_create):
-            with self.assertRaises(FileExistsError):
+            with self.assertRaises(workspace.EditRefused):
                 workspace.edit_live_phrase(self.root, self.doc, "결재", "결제", output=out)
         self.assertEqual(out.read_bytes(), b"other writer")
         self.assertEqual(self.doc.read_bytes(), self.original)
+
+    def test_lost_result_after_copy_publication_is_not_a_refusal(self):
+        out = self.root / "새 파일.hwpx"
+        publish = workspace._publish_fresh
+
+        def lost_receipt(temp, dest):
+            publish(temp, dest)
+            if dest == out:
+                raise OSError("lost result")
+
+        with patch.object(workspace, "_publish_fresh", side_effect=lost_receipt):
+            with self.assertRaisesRegex(OSError, "lost result"):
+                workspace.edit_live_phrase(self.root, self.doc, "결재", "결제", output=out)
+        self.assertEqual(workspace.inspect_live_text(self.root, out)["runs"][0]["text"], TEXT.replace("결재", "결제"))
 
     def test_protected_name_outside_workspace_and_hardlink(self):
         target = self.root / "alias.hwpx"

@@ -84,7 +84,7 @@ description: 개발자용 소스 구성, 오프라인 네이티브 WPF 빌드(sc
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 scripts\build_native.py --output build\native-local\native-ui --register-source
-.\start-desktop.cmd
+.\.venv\Scripts\python.exe -I -B -X utf8 scripts\start_source.py
 ```
 
 - 기존 빌드 폴더나 `example/`, `work/*/baseline.*`, 이전 영수증을 덮어쓰지 않습니다.

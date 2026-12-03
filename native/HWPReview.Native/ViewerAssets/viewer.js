@@ -34,9 +34,19 @@ globalThis.measureTextWidth = (font, text) => {
     return measurement.measureText(text).width;
 };
 const engine = init({ module_or_path: new URL("./vendor/rhwp/rhwp_bg.wasm", import.meta.url) });
+// Browser Studio transfers verified bytes from an exact, separate loopback origin.
+// The document renderer never receives the app's API capability.
+const webview = window.chrome?.webview;
+const appPort = new URLSearchParams(location.search).get("app");
+const appOrigin = !webview && window.parent !== window && location.hostname === "127.0.0.1" &&
+    /^[1-9]\d{0,4}$/u.test(appPort ?? "") && Number(appPort) <= 65535 ? `http://127.0.0.1:${appPort}` : null;
+function postHost(message) {
+    if (webview) webview.postMessage(message);
+    else if (appOrigin) window.parent.postMessage(message, appOrigin);
+}
 // Data-only renderer observations; never document/process/model/approval actions.
 function notify(type, details = {}) {
-    if (binding) window.chrome.webview.postMessage({ type, ...binding, ...details });
+    if (binding) postHost({ type, ...binding, ...details });
 }
 const indexValue = value => Number.isInteger(value) && value >= 0 && value <= 1000000;
 const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -254,29 +264,21 @@ function resolvePassage(index, x, y) {
     // Pinned source: 1a76570e8, queries/cursor_rect.rs::hit_test_native and
     // queries/rendering.rs::get_page_text_layout_native (no text matching).
     const hit = parseBounded(documentHandle.hitTest(index, x, y), 16384);
-    if (!closed(hit, ["sectionIndex", "paragraphIndex", "charOffset", "pageIndex", "x", "y", "height"]) ||
-        hit.pageIndex !== index || hit.sectionIndex !== info.sectionIndex ||
-        !indexValue(hit.paragraphIndex) || !indexValue(hit.charOffset) ||
-        ![hit.x, hit.y, hit.height].every(finite))
-        throw new Error("본문 위치 데이터가 올바르지 않습니다.");
+    // A cell/text-box address is not a body paragraph address. Do not flatten it.
+    if (!closed(hit, ["sectionIndex", "paragraphIndex", "charOffset", "cursorRect"])) return null;
+    const cursor = hit.cursorRect;
+    if (!closed(cursor, ["pageIndex", "x", "y", "height"]) || cursor.pageIndex !== index ||
+        hit.sectionIndex !== info.sectionIndex || !indexValue(hit.paragraphIndex) || !indexValue(hit.charOffset) ||
+        ![cursor.x, cursor.y, cursor.height].every(finite)) return null;
     const layout = parseBounded(documentHandle.getPageTextLayout(index), 1048576);
-    if (!closed(layout, ["pageIndex", "sectionIndex", "width", "height", "runs"]) ||
-        layout.pageIndex !== index || layout.sectionIndex !== info.sectionIndex || !Array.isArray(layout.runs))
-        throw new Error("쪽 텍스트 배치 데이터가 올바르지 않습니다.");
-    const containing = [];
-    for (const run of layout.runs) {
-        if (!closed(run, ["sectionIndex", "paragraphIndex", "charStart", "charEnd", "x", "y", "w", "h", "text"]) ||
-            run.sectionIndex !== info.sectionIndex || !indexValue(run.paragraphIndex) ||
-            !indexValue(run.charStart) || !indexValue(run.charEnd) || run.charEnd < run.charStart ||
-            ![run.x, run.y, run.w, run.h].every(finite) || typeof run.text !== "string")
-            throw new Error("텍스트 구역 데이터가 올바르지 않습니다.");
-        if (run.w > 0 && run.h > 0 && x >= run.x && x <= run.x + run.w && y >= run.y && y <= run.y + run.h)
-            containing.push(run);
-    }
-    if (!containing.length) return null;
-    const sameParagraph = containing.filter(run => run.paragraphIndex === hit.paragraphIndex);
-    const chosen = sameParagraph.find(run => hit.charOffset >= run.charStart && hit.charOffset <= run.charEnd) ?? sameParagraph[0] ?? containing[0];
-    const paragraphRuns = layout.runs.filter(run => run.paragraphIndex === chosen.paragraphIndex);
+    if (!closed(layout, ["runs"]) || !Array.isArray(layout.runs)) throw new Error("쪽 텍스트 배치 데이터가 올바르지 않습니다.");
+    // rhwp 0.8.7 supplies secIdx/paraIdx/charStart only for source-addressed runs;
+    // other text and table cells may reuse the same local paragraph index.
+    const paragraphRuns = layout.runs.filter(run => run && typeof run === "object" && !("cellPath" in run) &&
+        run.secIdx === hit.sectionIndex && run.paraIdx === hit.paragraphIndex && indexValue(run.charStart) &&
+        typeof run.text === "string" && [run.x, run.y, run.w, run.h].every(finite) && run.w > 0 && run.h > 0);
+    const chosen = paragraphRuns.find(run => x >= run.x && x <= run.x + run.w && y >= run.y && y <= run.y + run.h);
+    if (!chosen) return null;
     let left = chosen.x, top = chosen.y, right = chosen.x + chosen.w, bottom = chosen.y + chosen.h;
     for (const run of paragraphRuns) {
         if (run.w <= 0 || run.h <= 0) continue;
@@ -289,8 +291,8 @@ function resolvePassage(index, x, y) {
     if (!raw) return null;
     const truncated = raw.length > maximumExcerpt;
     return {
-        sectionIndex: chosen.sectionIndex,
-        paragraphIndex: chosen.paragraphIndex,
+        sectionIndex: hit.sectionIndex,
+        paragraphIndex: hit.paragraphIndex,
         text: truncated ? raw.slice(0, maximumExcerpt) : raw,
         truncated,
         x: left,
@@ -355,10 +357,16 @@ async function showDocument(message) {
     try {
         await engine;
         if (generation !== activeGeneration) return;
-        const response = await fetch("/document", { cache: "no-store", credentials: "omit", redirect: "error" });
-        if (generation !== activeGeneration) return;
-        if (!response.ok) throw new Error("현재 체크포인트를 읽지 못했습니다.");
-        const bytes = new Uint8Array(await response.arrayBuffer());
+        let bytes;
+        if (webview) {
+            const response = await fetch("/document", { cache: "no-store", credentials: "omit", redirect: "error" });
+            if (generation !== activeGeneration) return;
+            if (!response.ok) throw new Error("현재 체크포인트를 읽지 못했습니다.");
+            bytes = new Uint8Array(await response.arrayBuffer());
+        } else {
+            if (!(message.bytes instanceof ArrayBuffer)) throw new Error("검증할 저장본이 없습니다.");
+            bytes = new Uint8Array(message.bytes);
+        }
         if (generation !== activeGeneration) return;
         if (bytes.byteLength < 1 || bytes.byteLength > 64 * 1024 * 1024) throw new Error("문서 표시 크기 한도를 넘었습니다.");
         const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -424,7 +432,8 @@ async function showDocument(message) {
         refresh();
     } catch (error) { fail(error, generation); }
 }
-window.chrome.webview.addEventListener("message", event => {
+function receive(event) {
+    if (!webview && (!appOrigin || event.source !== window.parent || event.origin !== appOrigin)) return;
     const message = event.data;
     if (message?.type === "clear") {
         activeGeneration = Number.isInteger(message.generation) ? message.generation : activeGeneration + 1;
@@ -442,7 +451,9 @@ window.chrome.webview.addEventListener("message", event => {
         typeof message.identity !== "string" || message.identity.length < 1 || message.identity.length > 1024 ||
         !/^[a-f0-9]{64}$/u.test(message.sha256)) return;
     showDocument(message);
-});
+}
+if (webview) webview.addEventListener("message", receive);
+else if (appOrigin) window.addEventListener("message", receive);
 byId("previous").addEventListener("click", () => { if (settled && page > 0) scrollLogical(pages[page - 1].top); });
 byId("next").addEventListener("click", () => { if (settled && page < pages.length - 1) scrollLogical(pages[page + 1].top); });
 byId("zoom-in").addEventListener("click", () => { scale = Math.min(3, (pages[page]?.scale ?? scale) + .1); fitting = false; resizePages(); });
@@ -476,7 +487,7 @@ window.addEventListener("pagehide", () => {
     failed = true;
     clearDocument();
 });
-window.chrome.webview.postMessage({ type: "ready" });
+postHost({ type: "ready" });
 engine.catch(error => {
     if (binding) fail(error, activeGeneration);
     else {

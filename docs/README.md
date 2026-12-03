@@ -4,6 +4,7 @@
 
 | 하려는 일 | 읽을 문서 |
 | --- | --- |
+| Windows·Linux·macOS에서 HWP Studio와 OMP + Paseo 대화 열기 | [공통 GUI](desktop-app.md#공통-gui) |
 | Windows에 설치하거나 제거하기 | [설치 키트·필수 도구·제거](desktop-app.md#이-키트로-설치하기) |
 | 작업 폴더를 열고 저장본 비교하기 | [HWPX와 읽기 전용 HWP5 사용법](user-guide.md#작업-폴더에서-저장본-따라가기) |
 | AI에 문단 발췌 전달하기 | [OMP 로그인·문단 전달·폴더 전환](user-guide.md#omp-터미널) |
