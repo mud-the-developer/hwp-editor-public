@@ -109,7 +109,9 @@ def text(node):
     return "".join(t.text or "" for t in node.iter(HP + "t"))
 
 
-class ReportSkillCliTests(unittest.TestCase):
+class ReportSkillCliCase(unittest.TestCase):
+    make_form = staticmethod(form)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -120,7 +122,7 @@ class ReportSkillCliTests(unittest.TestCase):
         self.entry.write_bytes(ENTRY.read_bytes())
         self.template = self.root / "보고서 양식.hwpx"
         self.output = self.root / "검토 초안.hwpx"
-        self.original = form()
+        self.original = self.make_form()
         self.template.write_bytes(self.original)
         self.material = (("계측 기록\n" + QUOTES[0] + "\n").encode(), (QUOTES[1] + "\n").encode())
         for name, raw in zip(SOURCES, self.material):
@@ -170,6 +172,8 @@ class ReportSkillCliTests(unittest.TestCase):
         self.cli(command, proposal, ok=False, **kwargs)
         self.assertEqual(self.snapshot(), before)
 
+
+class ReportSkillCliTests(ReportSkillCliCase):
     def test_review_and_save_two_disjoint_slots_in_a_fresh_copy(self):
         original_files = self.snapshot()
         intake = self.cli("report-inspect")

@@ -22,7 +22,9 @@ For a designated repeating data table, changing the row count is not a layout ex
 
 For example, five source records and three blank data rows call for two more rows, not smaller type or two missing records. Two records may use two of those rows and omit the unused third if the form does not require it. Changing the columns, merges, headers, meaning of a total, or a fixed-size area is not a same-format resize.
 
-**Capability is separate from permission.** `hwpx-report-proposal-v1` does not write table cells or resize rows. With this helper, leave the native table intact and show the proposed rows with their sources as **not inserted**. Do not invent a `table` field, edit package XML, or silently deliver prose or a PNG instead. If the user needs another deliverable, let them choose; approval cannot add a missing editor operation.
+Use `report-inspect` to find the table address and its same-style blank row ranges (`blank_runs`). Select only the rows designated for records. An adjacent blank that the form reserves for a signature, note or future entry stays outside the selection even when it looks identical. In the [table proposal](report-proposal.md#fill-an-existing-table), one evidence-backed record becomes one real HWPX row. Inspect the before/after row counts, values, total and source for each record before saving.
+
+Do not replace populated original rows or write over protected cells. Declare and check a simple labeled sum separately; it is not a spreadsheet formula. If a native formula, intersecting merge or fixed layout cannot be preserved, report the affected table and reason. Leave the proposed records marked **not inserted** rather than flattening the table to an image or editing the package by hand.
 
 ## Choose the medium from the source
 
