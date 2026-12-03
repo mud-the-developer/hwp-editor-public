@@ -36,13 +36,15 @@ export function run(command, args, timeout = 180000) {
 
 export async function lint() {
   if (!existsSync(python)) throw new Error('Create the project .venv and install requirements-dev.txt first.');
-  if (run(python, ['-X', 'utf8', '-m', 'ruff', 'check', 'scripts', 'tests'])) return 1;
-  if (run(python, ['-X', 'utf8', 'scripts/hwp_safety_lint.py', 'scripts', 'tests'])) return 1;
+  const sourceDirs = ['scripts', 'tests', '.agents/skills/hwpx-edit/scripts'];
+  if (run(python, ['-X', 'utf8', '-m', 'ruff', 'check', ...sourceDirs])) return 1;
+  if (run(python, ['-X', 'utf8', 'scripts/hwp_safety_lint.py', ...sourceDirs])) return 1;
   const engine = new ESLint({ cwd: root, overrideConfigFile: join(root, 'eslint.config.mjs') });
   const results = await engine.lintFiles([
     'eslint.config.mjs',
     'scripts/**/*.mjs',
     'tests/**/*.mjs',
+    'gui/*.{js,mjs}',
     'native/HWPReview.Native/Bridge/*.mjs',
     'native/HWPReview.Native/TerminalAssets/terminal.js',
     'native/HWPReview.Native/ViewerAssets/*.js',

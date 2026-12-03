@@ -5,6 +5,8 @@ node_modules/
 __pycache__/
 *.pyc
 work/
+.hwpreview/
+.hwpx-edit-*.lock
 # Generated personal EXEs, ZIPs, inventories and bundler cache (not source data)
 /build/
 /dist/
