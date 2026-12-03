@@ -7,9 +7,10 @@
 1. `report-inspect`는 `--source`마다 지정한 작업 폴더 상대 경로의 자료를 읽습니다. `source_sha256`은 원본 양식, `sections[]`는 `slot`, `text`, `writable`, `style_id` 등을 반환합니다. `sources[]`에는 `file`, `sha256`, `excerpts[]`가 들어 있습니다. 각 발췌의 `locator`는 `L1` 같은 줄 위치나 PDF의 `p1` 같은 쪽 위치입니다.
 2. 에이전트가 `hwpx-report-proposal-v1` 제안을 만듭니다. `schema` 외에 `template_sha256`, 자료의 상대 경로를 SHA-256에 연결하는 `sources` 맵, `sections` 배열을 넣습니다. 각 섹션은 편집 가능한 `slot`과 `paragraphs`를 가지며, 문단은 `text`와 `evidence`를 가집니다. 근거 항목은 실제 발췌에 대응하는 `file`, `locator`, `quote`입니다. 선택적인 `figure`는 로컬 그림의 `file`, `sha256`, `caption`, `evidence`를 가집니다. [보고서·그림 작성 규칙](../.agents/skills/hwpx-edit/references/report-design.md)과 [그림 생성 도구](../.agents/skills/hwpx-edit/scripts/render_diagram.mjs)는 스킬에 포함됩니다.
    파생 수치가 있으면 해당 문단의 `calculations`에 인용한 피연산자와 합계·차이·백분율 산식을 기록합니다. [실제 제안 작성 예](../.agents/skills/hwpx-edit/references/report-proposal.md)와 [근거·보고서 작성 규칙](../.agents/skills/hwpx-edit/references/report-rules.md)을 참고하세요.
+   기존 표에 자료 행을 쓰려면 `report-inspect`의 `tables[]`에서 주소와 빈 행 범위를 찾습니다. 제안의 `tables[]` 항목에는 `table`, 원본 행 번호 구간 `band`(시작 포함·끝 제외), `records`를 넣습니다. 레코드마다 `cells`와 `evidence`가 필요하고, 계산한 값에는 `calculations`를 붙입니다. 표만 바꿀 때는 `sections: []`로 둡니다. 미리보기 응답 `tables[]`에는 변경 전후 행 수와 값, 행별 근거가 나옵니다.
 3. `report-preview`와 `report-save`는 제안을 UTF-8 JSON으로 표준 입력에서 직접 읽습니다(`--stdin` 플래그 없음). 두 명령 모두 원본과 같은 `--source` 목록을 받습니다. 미리보기의 변경 내역과 후보 SHA-256을 확인한 다음에만 저장하며, 저장에는 `--expect-sha256`과 `--expect-result-sha256`을 모두 전달합니다. 저장 시 근거를 다시 읽고, 검증한 후보만 새 `--output` 경로에 씁니다. 원본이나 기존 결과를 덮어쓰지 않습니다.
 
-제안 작성은 에이전트가 맡으며 보조 스크립트는 모델을 호출하지 않습니다. 인용문 검사는 근거가 실제 선택 자료에 있는지 확인하는 것이지, 자료가 모든 판단을 뒷받침하는지까지 판정하지는 않습니다. 편집 대상은 일반 본문이며 임의 제목·표 편집, Native/COM 적용, 기존 GUI 채택 또는 최종 쪽맞춤 검증이 아닙니다.
+제안 작성은 에이전트가 맡으며 보조 스크립트는 모델을 호출하지 않습니다. 인용 검사는 원문에 해당 값이 있는지 확인할 뿐, 그 자료가 주장을 뒷받침하는지는 에이전트가 검토합니다. 기존 표의 지정한 빈 반복 행은 채우고 늘리거나 줄일 수 있지만, 고정 데이터·자동 수식·임의 셀 서식은 다시 쓰지 않습니다. Native/COM 적용, GUI 채택 또는 최종 쪽맞춤 승인은 이 경로에 포함되지 않습니다.
 
 ## 목적과 권한
 

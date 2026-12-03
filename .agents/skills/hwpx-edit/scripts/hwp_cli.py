@@ -29,8 +29,8 @@ def arguments(argv):
     parser.add_argument("--editor-root", type=Path, metavar="DIR",
                         help="신뢰한 HWP Editor 소스의 절대 경로 (기본: 편집기 .venv의 상위 폴더)")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, description in (("report-inspect", "양식 작성 위치와 선택 자료 읽기"),
-                              ("report-preview", "에이전트의 출처별 원고와 실제 결과 미리보기"),
+    for name, description in (("report-inspect", "양식의 본문·표와 채울 수 있는 반복 행, 선택 자료 읽기"),
+                              ("report-preview", "출처별 본문·그림·표 행을 반영한 실제 후보 미리보기"),
                               ("report-save", "검토한 보고서를 별도 HWPX 초안으로 저장")):
         cmd = commands.add_parser(name, help=description, description=description, allow_abbrev=False)
         cmd.add_argument("file", type=Path, metavar="FORM", help="읽기만 할 원본 .hwp(HWP5) 또는 .hwpx")

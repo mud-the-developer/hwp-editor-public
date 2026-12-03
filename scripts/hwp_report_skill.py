@@ -9,6 +9,7 @@ import hwp_object_captions as caps
 import hwp_report_control as control
 import hwp_report_figure as figure
 import hwp_report_project as project
+import hwp_report_table as table_editor
 import hwp_review as review
 import hwp_template_draft as draft
 import hwp_workspace as ws
@@ -16,6 +17,8 @@ import hwp_workspace as ws
 SCHEMA = 'hwpx-report-proposal-v1'
 MAX_LOCATIONS = 10000
 MAX_SECTIONS = 32
+MAX_TABLES = 8
+MAX_DRAFT_CHARS = 60000
 MAX_SOURCES = 16
 DECIMAL = r"(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+"
 NUMBER = re.compile(rf"(?:(?<![0-9A-Za-z])[-+−])?(?:{DECIMAL})(?:[eE][-+−]?[0-9]+)?")
@@ -121,7 +124,7 @@ def _inventory(raw):
                      'style_name': style.get('name') if style is not None else None,
                      'character_style_ids': list(dict.fromkeys(r.get('charPrIDRef') for r in runs)),
                      'writable': plain, 'tables': tables, 'pictures': pictures})
-    return rows
+    return rows, table_editor.inventory(section, styles)
 
 
 def intake(workspace, template, sources):
@@ -141,10 +144,11 @@ def intake(workspace, template, sources):
         if total > 262144:
             raise ValueError('선택한 자료가 총 256 KiB를 넘습니다. 더 작은 발췌를 지정하세요.')
         docs.append(evidence)
+    sections, tables = _inventory(working)
     return working, {'template': p.relative_to(root).as_posix(), 'source_sha256': review.digest(raw),
                      'copy': {'source_format': 'hwp5' if p.suffix.lower() == '.hwp' else 'hwpx',
                               'source_signature_detected': signed, 'output_format': 'hwpx', 'output_signed': False},
-                     'sections': _inventory(working), 'sources': docs}
+                     'sections': sections, 'tables': tables, 'sources': docs}
 
 
 def _tokens(text, left, right):
@@ -226,20 +230,74 @@ def _check_numbers(text, available, calculations):
         raise ValueError('문단에 인용이나 검산 근거가 없는 수치 또는 식별자가 있습니다: ' + ', '.join(missing))
 
 
+def _write_tables(raw, jobs, catalog, lookup):
+    """Fill original table positions first: changing native rows never inserts a body paragraph."""
+    targets = {target['table']: target for target in catalog}
+    receipts = []
+    characters = 0
+    for job in jobs:
+        keys = {'table', 'band', 'records'}
+        if isinstance(job, dict) and 'totals' in job:
+            keys.add('totals')
+        _closed(job, keys, '표 작성')
+        address = _line(job['table'], 32, '표 위치')
+        target = targets.pop(address, None)
+        if target is None:
+            raise ValueError(f'원본에 없거나 중복 지정된 표입니다: {address}')
+        if target['blocked']:
+            raise ValueError(f"{address}: {target['blocked']}")
+        band = job['band']
+        if (not isinstance(band, list) or len(band) != 2 or any(type(n) is not int for n in band)
+                or not 0 <= band[0] < band[1] <= target['rows']):
+            raise ValueError(f'{address}: 원본의 시작 행과 끝 행(제외)을 지정하세요.')
+        records = job['records']
+        if not isinstance(records, list) or not 1 <= len(records) <= 200:
+            raise ValueError(f'{address}: 표에는 1~200개의 자료 행이 필요합니다.')
+        matrix = []
+        for record in records:
+            keys = {'cells', 'evidence'}
+            if isinstance(record, dict) and 'calculations' in record:
+                keys.add('calculations')
+            _closed(record, keys, '표 자료 행')
+            cells = record['cells']
+            if not isinstance(cells, list) or len(cells) != target['cols'] or not any(cells):
+                raise ValueError(f'{address}: 열 수에 맞는 셀 값과 비어 있지 않은 자료를 지정하세요.')
+            for value in cells:
+                if value != '':
+                    _line(value, 2000, '표 셀')
+                characters += len(value)
+            if characters > MAX_DRAFT_CHARS:
+                raise ValueError('원고 전체가 60,000자를 넘습니다.')
+            # Whitespace separates cells; no token can span two cells or borrow another record's citations.
+            _check_numbers(' '.join(cells), _citations(record['evidence'], lookup), record.get('calculations', []))
+            matrix.append(cells)
+        raw, receipt = table_editor.apply(raw, address, band, matrix, job.get('totals', []))
+        receipt['evidence'] = [record['evidence'] for record in records]
+        if any('calculations' in record for record in records):
+            receipt['calculations'] = [record.get('calculations', []) for record in records]
+        receipts.append(receipt)
+    return raw, receipts, characters
+
+
 def preview(workspace, template, sources, proposal):
     original, context = intake(workspace, template, sources)
-    _closed(proposal, ('schema','template_sha256','sources','sections'), '보고서 원고')
+    keys = {'schema', 'template_sha256', 'sources', 'sections'}
+    if isinstance(proposal, dict) and 'tables' in proposal:
+        keys.add('tables')
+    _closed(proposal, keys, '보고서 원고')
     pins = {d['file']: d['sha256'] for d in context['sources']}
     if proposal['schema'] != SCHEMA or proposal['template_sha256'] != context['source_sha256'] or proposal['sources'] != pins:
         raise ValueError('양식 또는 자료가 작성할 때와 다릅니다. 현재 입력을 확인하세요.')
     sections = proposal['sections']
-    if not isinstance(sections,list) or not 1 <= len(sections) <= MAX_SECTIONS:
-        raise ValueError(f'작성 영역은 1~{MAX_SECTIONS}개여야 합니다.')
+    tables = proposal.get('tables', [])
+    if (not isinstance(tables, list) or len(tables) > MAX_TABLES or not isinstance(sections, list)
+            or not 1 <= len(sections) + len(tables) <= MAX_SECTIONS):
+        raise ValueError(f'작성 영역은 1~{MAX_SECTIONS}개이며 표는 최대 {MAX_TABLES}개입니다.')
     lookup = {(d['file'], e['locator']):e['text'] for d in context['sources'] for e in d['excerpts']}
+    candidate, table_receipts, count = _write_tables(original, tables, context['tables'], lookup)
     writable = {s['slot']:i for i,s in enumerate(context['sections']) if s['writable']}
     work = []
     seen = set()
-    count = 0
     for sec in sections:
         keys = {'slot','paragraphs'}
         if isinstance(sec,dict) and 'figure' in sec:
@@ -262,7 +320,7 @@ def preview(workspace, template, sources, proposal):
             available = _citations(row['evidence'], lookup)
             _check_numbers(values[-1], available, row.get('calculations', []))
             count += len(values[-1])
-        if count>60000:
+        if count > MAX_DRAFT_CHARS:
             raise ValueError('원고 전체가 60,000자를 넘습니다.')
         diagram = None
         if 'figure' in sec:
@@ -283,7 +341,6 @@ def preview(workspace, template, sources, proposal):
         if not diagram and values == [context['sections'][writable[slot]]['text']]:
             raise ValueError('원문과 동일한 문단은 수정 대상으로 넣지 마세요.')
         work.append((writable[slot], values, diagram, sec))
-    candidate = original
     changes = []
     # Descending offsets keep all places bound to the original form, even when another slot grows.
     # A figure is compiled after all text jobs so an inserted automatic caption never blocks a later plain job.
@@ -315,7 +372,8 @@ def preview(workspace, template, sources, proposal):
                 c['figure'] = dict(sec['figure'])
                 break
     return candidate, {'source_sha256':context['source_sha256'], 'sha256':ws.validate_hwpx_bytes(candidate),
-                       'copy':context['copy'], 'sources':pins, 'changes':list(reversed(changes)), 'status':'unapproved_review_draft'}
+                       'copy':context['copy'], 'sources':pins, 'changes':list(reversed(changes)),
+                       **({'tables': table_receipts} if table_receipts else {}), 'status':'unapproved_review_draft'}
 
 
 def save(workspace, template, sources, proposal, output, source_sha, result_sha):

@@ -2,6 +2,7 @@
 
 ## 소스 · HWP Studio
 
+- 보고서 CLI가 기존 한글 표에서 출처가 있는 자료 행을 채우고, 지정한 빈 행 수를 자료 건수에 맞춰 늘리거나 줄입니다. 미리보기에는 행 수·셀 값·근거가 표시되며 저장은 새 HWPX에만 합니다. [표 작성 예시](.agents/skills/hwpx-edit/references/report-proposal.md#fill-an-existing-table)
 - 소스의 [hwpx-edit 스킬](.agents/skills/hwpx-edit/SKILL.md)에서 기존 HWPX 양식과 지정한 여러 근거 자료로 검토용 보고서를 작성할 수 있습니다. 에이전트는 실제 자료의 위치와 발췌를 근거로 일반 본문을 작성하고, 필요하면 스킬의 도구와 작성 규칙을 사용해 그림을 추가합니다. `report-inspect` → `report-preview` → `report-save`로 원본과 후보를 검증한 뒤 새 파일에 저장합니다. [보고서 작성 방법](docs/user-guide.md#양식을-살려-보고서-초안-만들기)
 - Windows·Linux·macOS 공통 문서 화면과 OMP + Paseo 대화창을 추가했습니다. HWPX 편집·이력과 읽기 전용 HWP5는 기존 로컬 문서 엔진을 사용합니다. [소스 실행 방법](docs/desktop-app.md#공통-gui)
 - 한 줄 문구 수정에는 같은 스킬의 `inspect` → `preview` → `edit`를 사용합니다. GUI 직접 편집과 에이전트 문구 편집은 같은 엔진을 사용합니다.
