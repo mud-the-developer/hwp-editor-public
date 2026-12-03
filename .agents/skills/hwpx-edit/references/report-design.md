@@ -26,7 +26,7 @@ Use `report-inspect` to find the table address and its same-style blank row rang
 
 Do not replace populated original rows or write over protected cells. Declare and check a simple labeled sum separately; it is not a spreadsheet formula. If a native formula, intersecting merge or fixed layout cannot be preserved, report the affected table and reason. Leave the proposed records marked **not inserted** rather than flattening the table to an image or editing the package by hand.
 
-A number below the selected records is not automatically a fixed note. If the CLI cannot distinguish it from a total, it refuses the table job instead of leaving a stale amount. Report that row and keep the table unchanged.
+A number above or below the selected records is not automatically a fixed note. If the CLI cannot distinguish it from a total, it refuses the table job instead of leaving a stale amount. Report that row and keep the table unchanged.
 
 ## Choose the medium from the source
 

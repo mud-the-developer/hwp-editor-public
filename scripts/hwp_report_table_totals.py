@@ -246,11 +246,15 @@ def _sum_column(heading, label_unit, original, declared, records, col):
     return declared
 
 
-def _require_fixed_tail(rows, start):
-    """A number below the records may be a cached aggregate even if its label is unfamiliar."""
-    for index in range(start, len(rows)):
-        cells = rows[index]
+def _require_fixed_rows(rows, start, stop, total_rows):
+    """A cached aggregate can appear above or below the records, even without a known label."""
+    for index, cells in enumerate(rows):
+        if start <= index < stop or index in total_rows:
+            continue
         values = [_cell_text(cell) for cell in cells]
+        if index == 0 and _header_row(cells) and not any(
+                _quantity(value.strip().lstrip('₩￦$€¥').strip()) is not None for value in values):
+            continue  # Explicit headings can contain digits (for example “2025년 실적”).
         if _note(values, footer=True) and all(_plain_text_cell(cell) for cell in cells):
             continue
         if any(_NUMBER_START.search(value) for value in values):
@@ -272,8 +276,8 @@ def plan(table: ET.Element, total_row_indices: list[int], band, records, declara
             or not 0 < band[0] < band[1] <= len(rows)):
         raise ValueError(_SCOPE_ERROR)
     start, stop = band
+    _require_fixed_rows(rows, start, stop, set(actual))
     if not actual and not declarations:
-        _require_fixed_tail(rows, stop)
         return []
 
     supplied = {}
@@ -308,7 +312,6 @@ def plan(table: ET.Element, total_row_indices: list[int], band, records, declara
     headings = [_cell_text(cell) for cell in rows[0]]
     if not _header_row(rows[0]) and any(_NUMBER_START.match(text.strip()) for text in headings):
         raise ValueError(_SCOPE_ERROR)
-    _require_fixed_tail(rows, total + 1)
     for i, row in enumerate(rows[1:total], 1):
         if start <= i < stop:
             continue
