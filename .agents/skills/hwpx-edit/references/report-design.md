@@ -14,6 +14,8 @@ Before drafting, make a short working note for this exact template (`source_sha2
 
 If a font is unavailable locally, record the substitution or uncertainty. Do not change the document's declared font to match the workstation. If you cannot identify an exemplar, mark it unknown rather than inventing a style.
 
+**If you cannot view the original:** mark the original layout **not visually verified**. `report-inspect` gives structure and style IDs, not the appearance of fonts, bullets or tables, or the page count. You can still map the evidence and draft text in clearly identified ordinary body slots using their existing styles. Leave ambiguous slots and anything that depends on placement (such as a figure next to a table) pending; do not guess. If matching a page limit or the original layout is required, ask for a local preview or PDF of that same template version when needed for comparison. Viewing the output alone lets you say “draft pages viewed,” not “matches the original.”
+
 ## Repeat table rows without redesigning the table
 
 For a designated repeating data table, changing the row count is not a layout exception. Use the same body-row exemplar for added records. Remove unused repeat rows or duplicates introduced in this draft, not populated original rows, required blanks or notes. Keep all in-scope records, the header, column widths, styles, units and caption. Preserve the total row and its formula; verify its value against the selected records. If you cannot preserve it, leave the table unchanged.
