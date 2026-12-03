@@ -1,5 +1,6 @@
 """Build a template-derived rich donor with one inline, captioned PNG; compose owns the document write."""
 from copy import deepcopy
+import re
 from xml.etree import ElementTree as ET
 
 import hwp_object_captions as captions
@@ -11,6 +12,56 @@ import hwp_template_draft as draft
 
 def _child(parent, tag, **attrs):
     return ET.SubElement(parent, tag, {k: str(v) for k, v in attrs.items()})
+
+
+def _caption_pattern(source_body, position, proto):
+    """Reuse the preceding simple native caption's typography and number convention, never its old claim."""
+    cap_p = projects._continuation(deepcopy(proto))
+    previous = next((cap for i in range(position - 1, -1, -1)
+                     for cap in reversed(source_body[i].findall('.//' + draft.HP + 'pic/' + draft.HP + 'caption'))), None)
+    if previous is None:
+        return cap_p, '그림 ', '. ', {'type': 'DIGIT'}, 400
+    if previous.get('side') != 'BOTTOM' or len(previous) != 1 or len(previous[0]) != 1:
+        raise ValueError('기존 그림 캡션의 배치나 문단 구조를 재사용할 수 없습니다.')
+    source_p = previous[0][0]
+    runs = source_p.findall(draft.HP + 'run')
+    if (source_p.tag != draft.HP + 'p' or len(runs) != 1
+            or [n.tag for n in runs[0]] != [draft.HP+'t', draft.HP+'ctrl', draft.HP+'t']):
+        raise ValueError('기존 캡션이 복합 서식입니다. 다른 서식으로 바꾸지 않습니다.')
+    prefix, control, old_text = list(runs[0])
+    if (len(prefix) or len(old_text) or len(control) != 1 or control[0].tag != draft.HP+'autoNum'
+            or control[0].get('numType') != 'PICTURE' or len(control[0]) != 1
+            or control[0][0].tag != draft.HP+'autoNumFormat' or len(control[0][0])):
+        raise ValueError('기존 캡션의 번호와 레이블을 안전하게 재사용할 수 없습니다.')
+    for attr in ('styleIDRef', 'paraPrIDRef'):
+        cap_p.set(attr, source_p.attrib[attr])
+    cap_p[0].set('charPrIDRef', runs[0].attrib['charPrIDRef'])
+    lead = prefix.text or ''
+    if len(lead) > 40 or not review.single_line_xml_text(lead):
+        raise ValueError('그림 번호 앞 문자열을 캡션 레이블로 확인할 수 없습니다.')
+    separator = re.match(r'[\s.:：·–—)）-]*', old_text.text or '')[0]
+    gap = int(previous.get('gap', '400'))
+    if not 0 <= gap <= 7200:
+        raise ValueError('기존 그림 캡션 간격을 안전하게 적용할 수 없습니다.')
+    return cap_p, lead, separator, dict(control[0][0].attrib), gap
+
+
+def _inset(header, paragraph):
+    style = next((p for p in header.iter(draft.HH+'paraPr') if p.get('id') == paragraph.get('paraPrIDRef')), None)
+    if style is None:
+        raise ValueError('그림이 놓일 문단의 서식 폭을 확인할 수 없습니다.')
+    widths = []
+    for margin in style.iter(draft.HH+'margin'):
+        values = {}
+        for item in margin:
+            key = item.tag.rsplit('}', 1)[-1]
+            if key in ('left', 'right', 'intent', 'indent'):
+                if item.get('unit') != 'HWPUNIT' or key in values:
+                    raise ValueError('그림 문단의 여백 단위를 확인할 수 없습니다.')
+                values[key] = int(item.attrib['value'])
+        widths.append(max(0, values.get('left', 0)) + max(0, values.get('right', 0))
+                      + abs(values.get('intent', values.get('indent', 0))))
+    return max(widths, default=0)
 
 
 def diagram_donor(source, bounds, paragraphs, png, caption):
@@ -29,14 +80,19 @@ def diagram_donor(source, bounds, paragraphs, png, caption):
     margin = page.find(draft.HP + 'margin') if page is not None else None
     if page is None or margin is None:
         raise ValueError('양식의 용지와 본문 폭을 확인할 수 없습니다.')
-    width = min(43200, int(page.attrib['width']) - sum(int(margin.get(k, '0')) for k in ('left', 'right', 'gutter')))
+    proto = body[-1]
+    cap_p, label, separator, fmt, gap = _caption_pattern(source_body, bounds[0], proto)
+    header = review.xml_root(parts['Contents/header.xml'])
+    usable = int(page.attrib['width']) - sum(int(margin.get(k, '0')) for k in ('left', 'right', 'gutter'))
+    width = min(43200, usable - _inset(header, proto))
+    caption_width = width - _inset(header, cap_p)
+    if caption_width <= 0:
+        raise ValueError('문단 여백을 제외하면 그림 캡션을 놓을 폭이 없습니다.')
     height = round(width * height_px / width_px)
     usable_height = int(page.attrib['height']) - sum(int(margin.get(k, '0')) for k in ('top', 'bottom', 'header', 'footer'))
     if min(width, height) <= 0 or height + 2400 > usable_height:
         raise ValueError('그림과 설명이 용지에 맞지 않습니다. 글꼴이나 페이지를 줄이지 않습니다.')
-    # Body and caption inherit the selected slot's paragraph/character styles.
-    proto = body[-1]
-    paragraph = deepcopy(proto)
+    paragraph = projects._continuation(deepcopy(proto))
     run = paragraph[0]  # _donor emits one run with one text node per paragraph.
     for child in list(run):
         run.remove(child)
@@ -66,16 +122,15 @@ def diagram_donor(source, bounds, paragraphs, png, caption):
     hp('pos', treatAsChar=1, affectLSpacing=1, flowWithText=1, allowOverlap=0, holdAnchorAndSO=0,
        vertRelTo='PARA', horzRelTo='COLUMN', vertAlign='TOP', horzAlign='LEFT', vertOffset=0, horzOffset=0)
     hp('outMargin', left=0, right=0, top=0, bottom=0)
-    cap = hp('caption', side='BOTTOM', fullSz=0, width=width, gap=400, lastWidth=width)
+    cap = hp('caption', side='BOTTOM', fullSz=0, width=width, gap=gap, lastWidth=width)
     sub = _child(cap, draft.HP + 'subList', id='', textDirection='HORIZONTAL', lineWrap='BREAK', vertAlign='TOP',
-                 linkListIDRef=0, linkListNextIDRef=0, textWidth=width, textHeight=0, hasTextRef=0, hasNumRef=0)
-    cap_p = deepcopy(proto)
+                 linkListIDRef=0, linkListNextIDRef=0, textWidth=caption_width, textHeight=0, hasTextRef=0, hasNumRef=0)
     crun = cap_p[0]
-    crun[0].text = '그림 '
+    crun[0].text = label
     ctrl = _child(crun, draft.HP + 'ctrl')
     counter = _child(ctrl, draft.HP + 'autoNum', numType='PICTURE', num=1)
-    _child(counter, draft.HP + 'autoNumFormat', type='DIGIT')
-    _child(crun, draft.HP + 't').text = '. ' + caption
+    _child(counter, draft.HP + 'autoNumFormat', **fmt)
+    _child(crun, draft.HP + 't').text = separator + caption
     sub.append(cap_p)
     hp('shapeComment').text = caption
     body.append(paragraph)

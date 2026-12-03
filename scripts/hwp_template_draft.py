@@ -394,7 +394,9 @@ def _same_style_png(source, donor, referenced):
 
 def _reserve_figure_line(host, picture, header, page, margin):
     """An inline picture and its bottom caption share a line; reserve both, not just the raster."""
-    run = host.find(HP + "run")
+    caption = picture.find(HP + "caption")
+    sub = caption.find(HP + "subList")
+    run = sub.find(HP + "p/" + HP + "run")
     style = next((s for s in header.iter(HH + "charPr") if s.get("id") == run.get("charPrIDRef")), None)
     if style is None:
         raise ValueError("Cannot measure the caption in its template style")
@@ -402,10 +404,12 @@ def _reserve_figure_line(host, picture, header, page, margin):
     width, height, em = int(size.get("width")), int(size.get("height")), int(style.get("height"))
     if min(width, height, em) <= 0:
         raise ValueError("Invalid inline figure or caption geometry")
-    caption = picture.find(HP + "caption")
+    caption_width = int(sub.get("textWidth"))
+    if not 0 < caption_width <= width:
+        raise ValueError("Invalid inline caption text width")
     # Conservatively allow a full em per character (including Korean), the counter and wrapping.
     chars = sum(len(t.text or "") for t in caption.iter(HP + "t")) + 3
-    lines = max(1, (chars * em + width - 1) // width)
+    lines = max(1, (chars * em + caption_width - 1) // caption_width)
     line_height = height + int(caption.get("gap")) + (lines * em * 8 + 4) // 5
     page_height = int(page.get("height")) - sum(int(margin.get(k, "0")) for k in ("top", "bottom", "header", "footer"))
     if line_height + em // 2 > page_height:
