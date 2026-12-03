@@ -63,6 +63,7 @@ test('zero exit without a hash receipt is not an acknowledged edit', async t => 
 
 const target = { file: '-문서 & $ ! %.hwpx', find: '-이전 " & $ ! %', replace: '-다음 " & $ ! %' };
 const outputFile = '-새 문서 & %.hwpx';
+const defaultCopy = '-문서 & $ ! %-수정.hwpx';
 const before = `문장 시작 ${target.find} 문장 끝`;
 const after = `문장 시작 ${target.replace} 문장 끝`;
 const approve = '이 변경 한 번 적용';
@@ -91,7 +92,7 @@ function studioResponse(preview = 'console.log(JSON.stringify(result));', edit =
 function commandArgs(cwd, operation, output) {
   const args = ['--workspace', cwd, operation, `--find=${target.find}`, `--replace=${target.replace}`];
   if (operation === 'edit') args.push(`--expect-sha256=${sourceSha}`, `--expect-result-sha256=${sha}`,
-    output === undefined ? '--in-place' : `--output=${output}`);
+    `--output=${output ?? defaultCopy}`);
   return [...args, '--', target.file];
 }
 
@@ -101,7 +102,7 @@ test('Studio reviews the actual before/after; a grant applies only to the invoca
   const controller = new AbortController();
   const context = { cwd: join(cwd, 'untrusted context cwd'), hasUI: true, ui: { async select(title, choices, { signal }) {
     const output = pending.shift();
-    const expected = { file: resolve(cwd, target.file), output: resolve(cwd, output ?? target.file),
+    const expected = { file: resolve(cwd, target.file), output: resolve(cwd, output ?? defaultCopy),
       find: before, replace: after };
     assert.equal(title, `HWP Studio · HWPX 편집 확인\n${JSON.stringify(expected)}`);
     assert.deepEqual(choices, [approve, '거부']);
@@ -112,7 +113,7 @@ test('Studio reviews the actual before/after; a grant applies only to the invoca
   } } };
   const expectedCalls = [];
   for (const output of [undefined, outputFile]) {
-    const path = resolve(cwd, output ?? target.file);
+    const path = resolve(cwd, output ?? defaultCopy);
     const result = await execute({ ...target, output }, controller.signal, context);
     const receipt = { ok: true, command: 'edit', written: true, path, sha256: sha, source_sha256: sourceSha };
     assert.deepEqual(JSON.parse(result.content[0].text), receipt);
@@ -182,6 +183,7 @@ test('Studio does not preview arguments that cannot be safely approved', async t
   const context = { hasUI: true, ui: { select: () => assert.fail('unsafe target shown') } };
   for (const override of [
     { file: 'a'.repeat(513) }, { output: 'a'.repeat(513) }, { output: null }, { find: 'x'.repeat(2001) },
+    { output: target.file }, { output: 'cannot-write.hwp' },
     { replace: 'x'.repeat(2001) }, { find: 'y'.repeat(1800), replace: 'x'.repeat(1800) },
     { find: 'line\nbreak' }, { output: 'fake\u202e.hwpx' }, { replace: 'zero\u200bwidth' },
     { file: 'lookalike\u00a0space.hwpx' }, { replace: '\ud800' },

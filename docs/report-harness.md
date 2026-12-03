@@ -2,7 +2,7 @@
 
 ## 에이전트용 보고서 CLI
 
-일반 보고서 작성은 소스 체크아웃의 [hwpx-edit 스킬](../.agents/skills/hwpx-edit/SKILL.md)에서 시작합니다. 원본 `.hwpx`, 명시적으로 선택한 자료, 보고서 목적과 새 출력 이름을 에이전트에 주면 됩니다. [사용법과 호출 예시](user-guide.md#양식을-살려-보고서-초안-만들기)를 참고하세요. 아래의 기존 GUI·고급 하네스 권한이나 원고 삽입 절차, 게시된 Windows EXE에 의존하지 않습니다.
+일반 보고서 작성은 소스 체크아웃의 [hwpx-edit 스킬](../.agents/skills/hwpx-edit/SKILL.md)에서 시작합니다. 원본 `.hwp`(HWP5) 또는 `.hwpx`, 명시적으로 선택한 자료, 보고서 목적과 새 `.hwpx` 출력 이름을 에이전트에 주세요. 원본은 서명 여부와 관계없이 읽기만 합니다. 새 초안은 원본 전자서명을 승계하지 않습니다. [사용법과 호출 예시](user-guide.md#양식을-살려-보고서-초안-만들기)를 참고하세요. 아래의 기존 GUI·고급 하네스 권한이나 게시된 Windows EXE에 의존하지 않습니다.
 
 1. `report-inspect`는 `--source`마다 지정한 작업 폴더 상대 경로의 자료를 읽습니다. `source_sha256`은 원본 양식, `sections[]`는 `slot`, `text`, `writable`, `style_id` 등을 반환합니다. `sources[]`에는 `file`, `sha256`, `excerpts[]`가 들어 있습니다. 각 발췌의 `locator`는 `L1` 같은 줄 위치나 PDF의 `p1` 같은 쪽 위치입니다.
 2. 에이전트가 `hwpx-report-proposal-v1` 제안을 만듭니다. `schema` 외에 `template_sha256`, 자료의 상대 경로를 SHA-256에 연결하는 `sources` 맵, `sections` 배열을 넣습니다. 각 섹션은 편집 가능한 `slot`과 `paragraphs`를 가지며, 문단은 `text`와 `evidence`를 가집니다. 근거 항목은 실제 발췌에 대응하는 `file`, `locator`, `quote`입니다. 선택적인 `figure`는 로컬 그림의 `file`, `sha256`, `caption`, `evidence`를 가집니다. [보고서·그림 작성 규칙](../.agents/skills/hwpx-edit/references/report-design.md)과 [그림 생성 도구](../.agents/skills/hwpx-edit/scripts/render_diagram.mjs)는 스킬에 포함됩니다.

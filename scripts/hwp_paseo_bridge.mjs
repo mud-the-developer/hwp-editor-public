@@ -79,7 +79,8 @@ function hwpxPermissionView(request, questions) {
   // Four key strings and four value strings. JSON.parse alone accepts duplicate keys.
   if (json.match(/"(?:[^"\\]|\\.)*"/gu)?.length !== 2 * keys.length) return hidden();
   const { file, output, find, replace } = target;
-  if (![file, output].every(path => isText(path, 512) && path === path.trim() && /\.hwpx$/iu.test(path)) ||
+  if (![file, output].every(path => isText(path, 512) && path === path.trim()) ||
+      !/\.hwpx?$/iu.test(file) || !/\.hwpx$/iu.test(output) || file === output ||
       find === replace || find.length > 2000 || replace.length > 2000) return hidden();
 
   const quoted = (text) => text === '' ? '"" (빈 문자열)' : JSON.stringify(text);

@@ -33,16 +33,16 @@ def arguments(argv):
                               ("report-preview", "에이전트의 출처별 원고와 실제 결과 미리보기"),
                               ("report-save", "검토한 보고서를 별도 HWPX 초안으로 저장")):
         cmd = commands.add_parser(name, help=description, description=description, allow_abbrev=False)
-        cmd.add_argument("file", type=Path, metavar="TEMPLATE.hwpx")
+        cmd.add_argument("file", type=Path, metavar="FORM", help="읽기만 할 원본 .hwp(HWP5) 또는 .hwpx")
         cmd.add_argument("--source", action="append", required=True, metavar="FILE", help="선택한 근거 자료. 여러 파일은 반복 지정")
         if name == "report-save":
             cmd.add_argument("--output", type=Path, required=True, metavar="NEW.hwpx")
             cmd.add_argument("--expect-sha256", type=sha256, required=True)
             cmd.add_argument("--expect-result-sha256", type=sha256, required=True)
     for name, help_text in (("inspect", "일반 본문과 현재 파일 해시 조회"), ("preview", "검증된 변경 전후 조회 (저장 안 함)"),
-                            ("edit", "확인한 저장본을 새 사본 또는 현재 파일에 저장")):
+                            ("edit", "확인한 변경을 별도 HWPX 사본에 저장")):
         command = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
-        command.add_argument("file", type=Path, help="작업 폴더 안의 .hwpx 파일")
+        command.add_argument("file", type=Path, help="작업 폴더 안의 원본 .hwp(HWP5) 또는 .hwpx")
         command.add_argument("--expect-sha256", type=sha256, required=name == "edit", metavar="SHA256", help="확인한 원본의 source_sha256")
         if name == "inspect":
             command.add_argument("--offset", type=int, default=0, help="첫 구간의 위치 (기본: 0)")
@@ -55,9 +55,8 @@ def arguments(argv):
             if name == "edit":
                 command.add_argument("--expect-result-sha256", type=sha256, required=True, metavar="SHA256",
                                      help="preview에서 확인한 결과의 sha256")
-                dest = command.add_mutually_exclusive_group(required=True)
-                dest.add_argument("--in-place", action="store_true", help="현재 작업 파일을 변경")
-                dest.add_argument("--output", type=Path, metavar="NEW.hwpx", help="기존 파일을 덮어쓰지 않고 새 사본으로 저장")
+                command.add_argument("--output", type=Path, required=True, metavar="NEW.hwpx",
+                                     help="원본·기존 파일을 덮어쓰지 않고 저장할 새 .hwpx")
     args = parser.parse_args(argv)
     if args.command in ("preview", "edit") and (args.find is None) != (args.replace is None):
         raise UsageError("--find와 --replace를 함께 지정하거나 --stdin만 사용하세요.")
@@ -107,11 +106,10 @@ def main(argv=None):
     try:
         args = arguments(argv)
         bind_editor(args.editor_root)
+        from hwp_copy_source import prepare_copy
         from hwp_workspace import EditRefused, edit_live_phrase, inspect_live_text, preview_live_phrase
 
         root = args.workspace.absolute()  # Preserve lexical paths for the shared link/protected-path checks.
-        if args.file.suffix.lower() != ".hwpx":
-            raise ValueError("양식과 편집 대상은 .hwpx여야 합니다. 구형 .hwp는 수정하지 않습니다.")
         if args.command.startswith("report-"):
             import hwp_report_skill as report
             if args.command == "report-inspect":
@@ -125,15 +123,18 @@ def main(argv=None):
                 except EditRefused as error:
                     return refused(error)
         elif args.command == "inspect":
-            result = inspect_live_text(root, args.file, offset=args.offset, limit=args.limit, expected_sha256=args.expect_sha256)
+            result = inspect_live_text(root, args.file, offset=args.offset, limit=args.limit,
+                                       expected_sha256=args.expect_sha256, prepare_copy=prepare_copy)
         else:
             find, replace = phrases(args)
             if args.command == "preview":
-                result = preview_live_phrase(root, args.file, find, replace, expected_sha256=args.expect_sha256)
+                result = preview_live_phrase(root, args.file, find, replace,
+                                             expected_sha256=args.expect_sha256, prepare_copy=prepare_copy)
             else:
                 try:
                     result = edit_live_phrase(root, args.file, find, replace, output=args.output,
-                                              expected_sha256=args.expect_sha256, expected_result_sha256=args.expect_result_sha256)
+                                              expected_sha256=args.expect_sha256, expected_result_sha256=args.expect_result_sha256,
+                                              prepare_copy=prepare_copy)
                 except EditRefused as error:
                     return refused(error)
     except Exception as error:
