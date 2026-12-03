@@ -140,9 +140,9 @@ def _marked_totals(rows):
         values = [_cell_text(cell) for cell in cells]
         if not any(_total_label(value) for value in values):
             continue
-        if (i == 0 and _header_row(cells) and values[0].strip() and not _total_label(values[0])
+        if (i == 0 and values[0].strip() and not _total_label(values[0])
                 and not any(_NUMBER_START.match(value.strip()) for value in values)):
-            continue  # An explicitly marked leading heading can name a per-record total column.
+            continue  # A column heading can say “합계” even without the optional header flags.
         result.append(i)
     return result
 
@@ -246,6 +246,18 @@ def _sum_column(heading, label_unit, original, declared, records, col):
     return declared
 
 
+def _require_fixed_tail(rows, start):
+    """A number below the records may be a cached aggregate even if its label is unfamiliar."""
+    for index in range(start, len(rows)):
+        cells = rows[index]
+        values = [_cell_text(cell) for cell in cells]
+        if _note(values, footer=True) and all(_plain_text_cell(cell) for cell in cells):
+            continue
+        if any(_NUMBER_START.search(value) for value in values):
+            raise ValueError(f'원본 {index + 1}행이 고정 메모인지 합계인지 확인할 수 없습니다. '
+                             '숫자를 그대로 둔 채 이 표를 변경하지 않습니다.')
+
+
 def plan(table: ET.Element, total_row_indices: list[int], band, records, declarations) -> list[tuple[int, int, str]]:
     """Return validated edits at original row/physical-column ordinals; never mutate XML."""
     if _native_formula(table):
@@ -256,7 +268,12 @@ def plan(table: ET.Element, total_row_indices: list[int], band, records, declara
         raise ValueError('원래 표의 합계 행 주소를 다시 확인하세요.')
     if not isinstance(declarations, list):
         raise ValueError('합계 선언은 row와 cells 항목을 가진 목록이어야 합니다.')
+    if (not isinstance(band, (list, tuple)) or len(band) != 2 or any(type(i) is not int for i in band)
+            or not 0 < band[0] < band[1] <= len(rows)):
+        raise ValueError(_SCOPE_ERROR)
+    start, stop = band
     if not actual and not declarations:
+        _require_fixed_tail(rows, stop)
         return []
 
     supplied = {}
@@ -276,10 +293,7 @@ def plan(table: ET.Element, total_row_indices: list[int], band, records, declara
     total = actual[0]
     if total not in supplied:
         raise ValueError(f'합계 행 {total}의 최종 합계를 선언하세요(원래 0부터 시작하는 행 번호).')
-    if not isinstance(band, (list, tuple)) or len(band) != 2 or any(type(i) is not int for i in band):
-        raise ValueError(_SCOPE_ERROR)
-    start, stop = band
-    if not 0 < start < stop <= total:
+    if stop > total:
         raise ValueError(_SCOPE_ERROR)
     cols = len(rows[total])
     if (table.get('colCnt', str(cols)) != str(cols)
@@ -294,16 +308,14 @@ def plan(table: ET.Element, total_row_indices: list[int], band, records, declara
     headings = [_cell_text(cell) for cell in rows[0]]
     if not _header_row(rows[0]) and any(_NUMBER_START.match(text.strip()) for text in headings):
         raise ValueError(_SCOPE_ERROR)
-    for i, row in enumerate(rows[1:], 1):
-        if start <= i < stop or i == total:
+    _require_fixed_tail(rows, total + 1)
+    for i, row in enumerate(rows[1:total], 1):
+        if start <= i < stop:
             continue
         values = [_cell_text(cell) for cell in row]
-        if _note(values, footer=i > total) and all(_plain_text_cell(cell) for cell in row):
+        if _note(values, footer=False) and all(_plain_text_cell(cell) for cell in row):
             continue
-        if i < total:
-            if any(value.strip() for value in values) or not all(_plain_text_cell(cell) for cell in row):
-                raise ValueError(_SCOPE_ERROR)
-        elif any(_NUMBER_START.match(value.strip()) for value in values):
+        if any(value.strip() for value in values) or not all(_plain_text_cell(cell) for cell in row):
             raise ValueError(_SCOPE_ERROR)
 
     original = [_cell_text(cell) for cell in rows[total]]

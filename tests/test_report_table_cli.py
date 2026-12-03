@@ -202,6 +202,32 @@ class ReportTableCliTests(ReportSkillCliCase):
         with zipfile.ZipFile(self.output) as out:
             self.assertEqual(tuple(map(text, self.grid(ET.fromstring(out.read(SECTION)))[-1])), ('합계', '34'))
 
+    def test_unrecognized_numeric_footer_cannot_leave_a_stale_aggregate(self):
+        for label, value in (('총액', '0'), ('총 금액', '7'), ('합산', '0'), ('', '0'), ('기타', '₩7,000')):
+            with self.subTest(label=label):
+                def footer(_section, table):
+                    cells = table.findall(HP + 'tr')[-1]
+                    for cell, original in zip(cells, (label, value)):
+                        next(cell.iter(HP + 't')).text = original
+                self.template.write_bytes(table_form(footer))
+                _, proposal = self.manuscript()
+                self.reject('report-preview', proposal, sources=[self.sheet])
+
+        def titled(_section, table):
+            rows = table.findall(HP + 'tr')
+            for cell in rows[0]:
+                cell.set('header', '0')
+            next(rows[0][1].iter(HP + 't')).text = '합계'  # A column header, not a footer total.
+            next(rows[-1][1].iter(HP + 't')).text = '측정지점 2 포함'  # A fixed note, not an amount.
+        self.original = table_form(titled)
+        self.template.write_bytes(self.original)
+        _, proposal = self.manuscript()
+        self.publish(proposal)
+        with zipfile.ZipFile(self.output) as saved:
+            rows = self.grid(ET.fromstring(saved.read(SECTION)))
+            self.assertEqual(text(rows[0][1]), '합계')
+            self.assertEqual(text(rows[-1][1]), '측정지점 2 포함')
+
     def test_refuses_out_of_scope_rows_and_uncited_values_without_saving(self):
         _, proposal = self.manuscript()
         for bad in ([0, 4], [1, 5], [True, 4], [4, 1]):
