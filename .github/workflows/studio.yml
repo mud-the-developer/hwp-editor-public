@@ -32,4 +32,6 @@ jobs:
           python -X utf8 -m unittest discover -s tests -p test_gui_runtime.py
           python -X utf8 -m unittest discover -s tests -p test_hwp_cli.py
           python -X utf8 -m unittest discover -s tests -p test_report_skill_cli.py
+          python -X utf8 -m unittest discover -s tests -p test_hwpx_signature_copy.py
+          python -X utf8 -m unittest discover -s tests -p test_hwp_binary_copy.py
       - run: node --test tests/test_paseo_bridge.mjs tests/test_omp_hwpx_edit.mjs

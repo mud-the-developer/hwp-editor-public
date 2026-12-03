@@ -1,4 +1,4 @@
-"""Subprocess consumer tests for evidence-backed drafts from an unsigned HWPX form."""
+"""Subprocess consumer tests for evidence-backed, fresh HWPX report copies."""
 
 from copy import deepcopy
 from hashlib import sha256
@@ -409,13 +409,61 @@ class ReportSkillCliTests(unittest.TestCase):
                 self.reject("report-save", wrong, **pins)
         self.reject("report-preview", proposal, sources=SOURCES[:1])
 
-        for label, raw in (("signed", form(signed=True)), ("not a ZIP", b"not an HWPX package")):
-            with self.subTest(template=label):
-                self.template.write_bytes(raw)
-                self.reject("report-inspect")
-                wrong = deepcopy(proposal)
-                wrong["template_sha256"] = digest(raw)
-                self.reject("report-save", wrong, **(pins | {"source_sha": digest(raw)}))
+        self.template.write_bytes(b"not an HWPX package")
+        self.reject("report-inspect")
+        self.reject("report-save", proposal, **pins)
+
+    def test_binary_hwp_form_is_authorable_without_touching_the_ole_file(self):
+        from test_hwp_binary_copy import TEXT, sample_hwp, with_flags
+
+        self.template = self.root / "서명표식 양식.hwp"
+        binary = with_flags(sample_hwp(), 1 << 7)
+        self.template.write_bytes(binary)
+        inventory = self.cli("report-inspect")
+        self.assertEqual(inventory["copy"], {"source_format": "hwp5", "source_signature_detected": True,
+                                             "output_format": "hwpx", "output_signed": False})
+        self.assertEqual(inventory["source_sha256"], digest(binary))
+        slot, = [row["slot"] for row in inventory["sections"] if row["writable"] and row["text"] == TEXT[1]]
+        proposal = self.proposal(inventory)
+        proposal["sections"] = [{"slot": slot, "paragraphs": proposal["sections"][0]["paragraphs"]}]
+        preview = self.cli("report-preview", proposal)
+        self.assertFalse(self.output.exists())
+        saved = self.cli("report-save", proposal, source_sha=digest(binary), result_sha=preview["sha256"])
+        self.assertEqual(self.template.read_bytes(), binary)
+        self.assertEqual(digest(self.output.read_bytes()), saved["sha256"])
+        self.assertEqual(saved["sha256"], preview["sha256"])
+        with zipfile.ZipFile(self.output) as archive:
+            section = ET.fromstring(archive.read(SECTION))
+            self.assertEqual([text(p) for p in section], [TEXT[0], *DRAFT[:2], TEXT[2]])
+        # The same original can be selected solely as evidence; bind the OLE bytes, not the converted ZIP.
+        self.template = self.output
+        evidence, = self.cli("report-inspect", sources=("서명표식 양식.hwp",))["sources"]
+        self.assertEqual(evidence["sha256"], digest(binary))
+        self.assertIn(TEXT[1], [row["text"] for row in evidence["excerpts"]])
+
+    def test_signed_form_remains_identical_and_only_the_unsigned_draft_is_published(self):
+        signed = form(signed=True)
+        self.template.write_bytes(signed)
+        before = self.snapshot()
+        intake = self.cli("report-inspect")
+        self.assertEqual(intake["source_sha256"], digest(signed))
+        self.assertTrue(intake["copy"]["source_signature_detected"])
+        proposal = self.proposal(intake)
+        preview = self.cli("report-preview", proposal)
+        self.assertEqual(self.snapshot(), before)
+        pins = {"source_sha": digest(signed), "result_sha": preview["sha256"]}
+        # The body has not changed, but substituting the unsigned original breaks the approval.
+        self.template.write_bytes(self.original)
+        self.reject("report-save", proposal, **pins)
+        self.template.write_bytes(signed)
+        result = self.cli("report-save", proposal, **pins)
+        self.assertFalse(result["copy"]["output_signed"])
+        self.assertEqual(result["source_sha256"], digest(self.template.read_bytes()))
+        self.assertEqual(self.template.read_bytes(), signed)
+        candidate = self.output.read_bytes()
+        self.assertEqual(digest(candidate), preview["sha256"])
+        self.assert_preserved(candidate)  # Same package members as the original unsigned form; no signature.
+        self.reject("report-save", proposal, **pins)
 
 
 if __name__ == "__main__":

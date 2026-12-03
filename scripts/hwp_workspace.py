@@ -439,8 +439,8 @@ def _live_path(workspace_root, path, *, new=False, suffixes=(".hwpx", ".hwp")):
     return root, checked
 
 
-def validate_hwpx_bytes(raw):
-    """Validate bounded HWPX bytes (ZIP integrity + non-empty well-formed Contents/section0.xml)."""
+def validate_hwpx_bytes(raw, *, allow_signature_parts=False):
+    """Bounded ZIP preflight. Only the fresh-copy importer may inspect detached signature parts."""
     if not isinstance(raw, (bytes, bytearray)) or not 1 <= len(raw) <= MAX_HWPX_BYTES:
         raise ValueError("HWPX 파일 크기가 허용 범위(1B~64MiB)를 벗어났습니다.")
     try:
@@ -456,7 +456,10 @@ def validate_hwpx_bytes(raw):
                         or any(p in ("", ".", "..") for p in name.rstrip("/").split("/"))
                         or entry.flag_bits & 1 or stat.S_ISLNK(entry.external_attr >> 16)
                         or name.startswith(("viewtext/", "_xmlsignatures/"))
-                        or name.startswith("meta-inf/") and any(word in name for word in ("signat", "encrypt", "distribut", "drm"))):
+                        or name.startswith("meta-inf/") and (
+                            any(word in name for word in ("encrypt", "distribut", "drm")) or
+                            "signat" in name and not (allow_signature_parts and
+                                name in ("meta-inf/signatures.xml", "meta-inf/signature.xml")))):
                     raise ValueError("보호되었거나 안전하지 않은 HWPX 패키지입니다.")
                 names.add(name)
             if archive.testzip() is not None or "Contents/section0.xml" not in archive.namelist():
@@ -812,8 +815,9 @@ def _edit_reservation(source):
         os.close(fd)  # The OS releases the reservation even on process exit.
 
 
-def _edit_path(root, path, *, new=False):
-    _, doc = _require_editable_live_path(root, root / path, new=new)
+def _edit_path(root, path, *, new=False, copy_source=False):
+    suffixes = (".hwpx", ".hwp") if copy_source and not new else (".hwpx",)
+    _, doc = _live_path(root, root / path, new=new, suffixes=suffixes)
     if any(parent.name.casefold() == "_review" or os.path.lexists(parent / review.APPLY_LOCK)
            or (os.path.lexists(parent / "manifest.json") and os.path.lexists(parent / "baseline.hwpx"))
            for parent in doc.parents):
@@ -832,19 +836,25 @@ def _zip_semantics(source, candidate):
             raise ValueError("원본 ZIP 구성·항목 속성을 그대로 보존할 수 없습니다.")
 
 
-def _read_edit_source(doc, expected_sha256):
-    raw, sha = _read_live_document(doc)
+def _read_edit_source(root, doc, expected_sha256, prepare_copy):
+    if prepare_copy is None:
+        raw, sha = _read_live_document(doc)
+    else:
+        raw = projects._capture(doc, MAX_HWPX_BYTES)
+        sha = review.digest(raw)
     if expected_sha256 is not None and sha != expected_sha256:
         raise ValueError("편집하려는 저장본이 바뀌었습니다. 현재 파일을 다시 확인하세요.")
-    return raw, sha
+    working = raw if prepare_copy is None else prepare_copy(doc, raw, root)[0]
+    return raw, sha, working
 
 
-def inspect_live_text(workspace_root, source, *, offset=0, limit=20, expected_sha256=None):
+def inspect_live_text(workspace_root, source, *, offset=0, limit=20, expected_sha256=None, prepare_copy=None):
     """Page through ordinary body text from one snapshot; never create history or output."""
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("offset은 0 이상, limit은 1~100이어야 합니다.")
-    doc = _edit_path(work_folder(workspace_root), source)
-    raw, sha = _read_edit_source(doc, expected_sha256)
+    root = work_folder(workspace_root)
+    doc = _edit_path(root, source, copy_source=prepare_copy is not None)
+    _, sha, raw = _read_edit_source(root, doc, expected_sha256, prepare_copy)
     rows = []
     result = {"path": str(doc), "source_sha256": sha, "runs": rows, "next_offset": None}
     index = chars = 0
@@ -879,34 +889,37 @@ def _compile_phrase(raw, find, replacement):
     return blob, sha, edits[0]
 
 
-def preview_live_phrase(workspace_root, source, find, replacement, *, expected_sha256=None):
+def preview_live_phrase(workspace_root, source, find, replacement, *, expected_sha256=None, prepare_copy=None):
     """Read one working copy; do not reserve, stage, back up or publish a file."""
-    doc = _edit_path(work_folder(workspace_root), source)
-    raw, source_sha = _read_edit_source(doc, expected_sha256)
+    root = work_folder(workspace_root)
+    doc = _edit_path(root, source, copy_source=prepare_copy is not None)
+    _, source_sha, raw = _read_edit_source(root, doc, expected_sha256, prepare_copy)
     _, sha, edit = _compile_phrase(raw, find, replacement)
     return {"path": str(doc), "source_sha256": source_sha, "sha256": sha,
             "before": edit["old_text"], "after": edit["new_text"]}
 
 
 def edit_live_phrase(workspace_root, source, find, replacement, *, output=None, expected_sha256=None,
-                     expected_result_sha256=None):
+                     expected_result_sha256=None, prepare_copy=None):
     """Publish only a validated candidate; a supplied preview hash must match before any write."""
     from hwp_setup import _locked_read
 
     with ExitStack() as resources:
         try:
             root = work_folder(workspace_root)
-            doc = _edit_path(root, source)
+            if prepare_copy is not None and output is None:
+                raise ValueError("원본은 바꾸지 않습니다. 새 .hwpx 사본 경로를 지정하세요.")
+            doc = _edit_path(root, source, copy_source=prepare_copy is not None)
             dest = doc if output is None else _edit_path(root, output, new=True)
             captured = doc.stat()
-            raw, source_sha = _read_edit_source(doc, expected_sha256)
-            blob, sha, _ = _compile_phrase(raw, find, replacement)
+            raw, source_sha, working = _read_edit_source(root, doc, expected_sha256, prepare_copy)
+            blob, sha, _ = _compile_phrase(working, find, replacement)
             if expected_result_sha256 is not None and sha != expected_result_sha256:
                 raise ValueError("미리 본 변경 결과와 달라 저장하지 않았습니다. 변경 내용을 다시 확인하세요.")
             resources.enter_context(_edit_reservation(doc))
             temp = resources.enter_context(_staged_bytes(dest.parent, blob))
             _edit_path(root, dest, new=output is not None)
-            _edit_path(root, doc)
+            _edit_path(root, doc, copy_source=prepare_copy is not None)
             # Seed only pre-edit history while the source is pinned.
             held = resources.enter_context(ExitStack())
             current = held.enter_context(_locked_read(doc))

@@ -32,12 +32,12 @@ function displayable(value, maxLength) {
   return typeof value === 'string' && value.length <= maxLength && !UNSAFE_DISPLAY.test(value) && !hasInlineCredential(value);
 }
 
-function displayablePath(value) {
-  return displayable(value, 512) && value === value.trim() && /\.hwpx$/iu.test(value);
+function displayablePath(value, source = false) {
+  return displayable(value, 512) && value === value.trim() && (source ? /\.hwpx?$/iu : /\.hwpx$/iu).test(value);
 }
 
 function targetTitle(file, output, find, replace) {
-  if (!displayablePath(file) || !displayablePath(output) ||
+  if (!displayablePath(file, true) || !displayablePath(output) || file === output ||
       !displayable(find, 2000) || !displayable(replace, 2000) || find === replace) {
     throw new Error(UNSAFE_TARGET);
   }
@@ -107,10 +107,11 @@ async function studioReceipt(command, args, cwd, operation, path) {
 
 async function studioEdit(command, prefix, cwd, { file, find, replace, output }, signal, ctx) {
   if (ctx?.hasUI !== true || typeof ctx.ui?.select !== 'function') throw new Error(NO_UI);
-  if (!cwd || !isAbsolute(cwd) || !displayablePath(file) ||
+  if (!cwd || !isAbsolute(cwd) || !displayablePath(file, true) ||
       (output !== undefined && !displayablePath(output))) throw new Error(UNSAFE_TARGET);
   const source = resolve(cwd, file);
-  const destination = output === undefined ? source : resolve(cwd, output);
+  const copy = output ?? file.replace(/\.hwpx?$/iu, '-수정.hwpx');
+  const destination = resolve(cwd, copy);
   // Fail fast on arguments that cannot fit on the exact approval card.
   targetTitle(source, destination, find, replace);
   const base = [...prefix, '--workspace', cwd];
@@ -123,7 +124,7 @@ async function studioEdit(command, prefix, cwd, { file, find, replace, output },
   signal?.throwIfAborted();
   const receipt = await studioReceipt(command, [...base, 'edit', ...phrases,
     `--expect-sha256=${preview.source_sha256}`, `--expect-result-sha256=${preview.sha256}`,
-    output === undefined ? '--in-place' : `--output=${output}`, '--', file], cwd, 'edit', destination);
+    `--output=${copy}`, '--', file], cwd, 'edit', destination);
   if (receipt.source_sha256 !== preview.source_sha256 || receipt.sha256 !== preview.sha256) {
     throw new Error(UNKNOWN_EDIT);
   }
@@ -139,12 +140,12 @@ export default function registerHwpxEdit(pi) {
   pi.registerTool({
     name: 'hwpx_edit',
     label: 'HWPX 오프라인 편집',
-    description: '작업 폴더의 HWPX에서 일반 본문의 고유한 한 줄 문구를 교체합니다. find가 빈 문자열이면 고유하게 비어 있는 내부 본문 위치를 채웁니다. 미지원은 중단합니다.',
+    description: 'HWP5·HWPX 원본의 일반 본문에서 고유한 한 줄 문구를 교체한 새 HWPX 사본을 만듭니다. 빈 find는 고유한 빈 내부 본문을 채웁니다. 원본과 기존 출력은 바꾸지 않습니다.',
     parameters: z.object({
-      file: z.string().min(1).describe('작업할 .hwpx 경로'),
+      file: z.string().min(1).describe('읽을 원본 .hwp 또는 .hwpx 경로'),
       find: z.string().describe('찾을 문구 또는 빈 내부 본문을 지정하는 빈 문자열'),
       replace: z.string().describe('바꿀 문구'),
-      output: z.string().min(1).optional().describe('별도 저장할 새 .hwpx 경로'),
+      output: z.string().min(1).optional().describe('아직 없는 새 .hwpx 경로 (기본: 같은 폴더의 원본이름-수정.hwpx)'),
     }).strict(),
     approval: 'write',
     loadMode: 'essential',
