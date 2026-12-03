@@ -256,6 +256,8 @@ def unsigned_hwpx(raw: bytes) -> tuple[bytes, bool]:
         rewritten = {}
         for entry in source.infolist():
             name = entry.filename
+            if name.casefold() == "meta-inf/rights.xml":
+                raise ValueError(_PROTECTION_ERROR)
             if not name.casefold().endswith((".xml", ".hpf", ".rdf", ".rels")):
                 continue
             updated = _scan_part(name, source.read(entry), signatures)

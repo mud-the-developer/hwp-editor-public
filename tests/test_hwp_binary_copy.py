@@ -105,6 +105,43 @@ class HwpBinaryCopyTests(unittest.TestCase):
         marked = rename_fixture_stream(self.raw, "_LinkDoc", "DigitalSignature")
         self.assertTrue(binary.convert_hwp5(marked)[1])
 
+    def test_hancom_default_script_containers_and_custom_code(self):
+        from shutil import which
+        from tempfile import TemporaryDirectory
+        import zlib
+
+        gsf = which("gsf")
+        if not gsf:
+            self.skipTest("libgsf is optional for constructing this synthetic OLE fixture")
+        bindings = "var Documents = XHwpDocuments;\r\nvar Document = Documents.Active_XHwpDocument;\r\n"
+        empty_handler = "function OnDocument_New()\r\n{\r\n\t//todo : \r\n}\r\n\r\n"
+        with TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            streams = base / "streams"
+            streams.mkdir()
+            with olefile.OleFileIO(io.BytesIO(self.raw)) as source:
+                for parts in source.listdir():
+                    # A filesystem name must be portable; rhwp admits both summary-stream spellings.
+                    dest = streams.joinpath(*[part.lstrip("\x05") for part in parts])
+                    dest.parent.mkdir(exist_ok=True, parents=True)
+                    dest.write_bytes(source.openstream(parts).read())
+            for i, handler in enumerate(("", empty_handler, "var custom = 1;")):
+                fields = (bindings, handler, "", "")
+                packet = b"".join(struct.pack("<I", len(s)) + s.encode("utf-16-le") for s in fields) + b"\xff" * 4
+                compressor = zlib.compressobj(wbits=-15)
+                (streams / "Scripts/DefaultJScript").write_bytes(compressor.compress(packet) + compressor.flush())
+                file = base / f"form-{i}.hwp"
+                subprocess.run([gsf, "createole", str(file), *sorted(p.name for p in streams.iterdir())],
+                               cwd=streams, capture_output=True, check=True, timeout=10)
+                if handler == "var custom = 1;":
+                    with self.assertRaisesRegex(ValueError, "보호"):
+                        binary.convert_hwp5(file.read_bytes(), workspace=base)
+                else:
+                    output, signed = binary.convert_hwp5(file.read_bytes(), workspace=base)
+                    self.assertFalse(signed)
+                    with zipfile.ZipFile(io.BytesIO(output)) as package:
+                        self.assertIn(TEXT[1].encode(), package.read("Contents/section0.xml"))
+
     def test_document_workspace_cannot_supply_the_converter_executable(self):
         from tempfile import TemporaryDirectory
 
@@ -118,6 +155,25 @@ class HwpBinaryCopyTests(unittest.TestCase):
             candidate.touch(mode=0o700)
             with patch.dict(os.environ, {"PATH": str(tools)}), self.assertRaisesRegex(ValueError, "Node.js"):
                 binary.convert_hwp5(self.raw, workspace=workspace)
+
+    def test_node_path_on_case_or_unicode_insensitive_volume(self):
+        from tempfile import TemporaryDirectory
+        import unicodedata
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            workspace = base / "한글Workspace"
+            workspace.mkdir()
+            alias = base / unicodedata.normalize("NFD", "한글workspace")
+            if not alias.is_dir():
+                self.skipTest("Volume distinguishes both workspace spellings")
+            tools = workspace / "bin"
+            tools.mkdir()
+            name = "node.exe" if os.name == "nt" else "node"
+            (tools / name).touch(mode=0o700)
+            trusted = binary._node_executable()
+            with patch.dict(os.environ, {"PATH": os.pathsep.join((str(alias / "bin"), str(trusted.parent)))}):
+                self.assertTrue(binary._node_executable(workspace).samefile(trusted))
 
     def test_protection_flags_and_unknown_stream_refuse_before_worker(self):
         with patch.object(binary, "_export_hwpx") as worker:
