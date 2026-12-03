@@ -44,6 +44,7 @@ export async function lint() {
     'eslint.config.mjs',
     'scripts/**/*.mjs',
     'tests/**/*.mjs',
+    '.agents/skills/*/scripts/*.mjs',
     'gui/*.{js,mjs}',
     'native/HWPReview.Native/Bridge/*.mjs',
     'native/HWPReview.Native/TerminalAssets/terminal.js',

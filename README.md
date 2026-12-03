@@ -1,20 +1,30 @@
 # HWP Editor
 
-HWP Editor는 한글 문서의 저장본을 미리보고 이전 버전과 비교하는 앱입니다. **소스의 HWP Studio**는 Windows·Linux·macOS에서 같은 로컬 브라우저 화면을 사용합니다. 한쪽에는 실제 HWP·HWPX 쪽을, 다른 쪽에는 OMP + Paseo 대화를 표시합니다. 미리보기와 HWPX 본문 편집에는 한컴 한글이나 AI 로그인이 필요하지 않습니다.
+HWP Editor는 기존 한글 양식을 바탕으로 근거 자료를 반영한 검토용 보고서를 만들고, 문서 저장본을 미리 보거나 이전 버전과 비교하는 도구입니다. 보고서 작성은 **소스 체크아웃의 에이전트 스킬**로, 저장본 미리보기는 GUI로 시작할 수 있습니다.
 
 소스 코드·문서·이슈·수정 제안은 [이 공개 저장소](https://github.com/mud-the-developer/hwp-editor-public)에서 관리합니다.
 
 [Windows x64 사전 릴리스 받기](https://github.com/mud-the-developer/hwp-editor-public/releases) · [저장소 설치 안내](docs/desktop-app.md#이-키트로-설치하기) · [문서 지도](docs/README.md) · [웹 설치 설명서](https://mud-the-developer.github.io/hwp-editor-public/docs/installation/)
 
+## 양식을 살려 보고서 초안 만들기
+
+이 소스 체크아웃에서 OMP·Codex에 [hwpx-edit 스킬](.agents/skills/hwpx-edit/SKILL.md)을 사용하도록 요청하세요. 문서 폴더에 원본 `.hwpx` 양식과 사용할 자료를 두고, 양식·자료 파일 이름, 보고서 목적, 새 결과 파일 이름을 알려주면 됩니다.
+
+> 문서 폴더의 `사업보고서-양식.hwpx`를 바탕으로 진행 상황 보고서를 써 줘. 근거는 `현장회의록.md`와 `집계.csv`만 사용하고, 숫자와 판단을 어디서 가져왔는지 확인할 수 있게 정리해 줘. 필요하면 진행 흐름을 그림으로 넣고, 원본은 그대로 둔 채 `사업보고서-검토.hwpx`로 저장해 줘.
+
+에이전트가 양식과 지정한 자료를 읽고, 근거와 연결한 초안을 편집 가능한 일반 본문에 넣습니다. 기존 제목·표와 변경하지 않는 내용은 유지하고, 새 문단은 선택한 본문의 서식을 따릅니다. 스킬에 [보고서·그림 작성 규칙](.agents/skills/hwpx-edit/references/report-design.md)과 그림 생성 도구가 함께 있습니다. 문단 ID, 제안 JSON, 해시를 사용자가 준비할 필요는 없습니다.
+
+저장 전 변경 내역과 근거를 확인하세요. 저장 후에는 원본 SHA-256이 작업 전과 같은지, 새 파일 SHA-256이 미리보기에서 확인한 후보와 같은지 대조하세요. 검토본의 쪽 나눔과 그림 배치는 한글에서 마지막으로 확인하세요. [소스 준비·CLI 호출·해시 확인 방법](docs/user-guide.md#양식을-살려-보고서-초안-만들기)
+
 ## 공통 GUI 실행
 
 Python 3.11 이상에서 `requirements.txt`를 설치하고 가상환경의 Python으로 `scripts/hwp_gui.py`를 실행하세요. Windows 소스에서는 `start-desktop.cmd`, Linux·macOS에서는 가상환경을 준비한 뒤 `./start-desktop.command`로 열 수 있습니다. [설치 명령과 대화 연결](docs/desktop-app.md#공통-gui)
 
-문서 폴더를 열어도 모델을 호출하지 않습니다. 문단을 두 번 클릭하면 발췌가 대화 초안에만 들어갑니다. 내용을 확인하고 직접 보내세요. **아래 Windows 배포 ZIP은 기존 WPF·OMP 터미널 버전입니다.** 새 공통 GUI가 이미 포함됐다는 뜻이 아닙니다.
+문서 폴더를 열어도 모델을 호출하지 않습니다. 문단을 두 번 클릭하면 발췌가 대화 초안에만 들어갑니다. 내용을 확인하고 직접 보내세요. 문서 미리보기와 HWPX 본문 편집 자체에는 한컴 한글이나 AI 로그인이 필요하지 않습니다. **아래 Windows 배포 ZIP은 기존 WPF·OMP 터미널 버전입니다.** 새 공통 GUI나 위 보고서 작성 CLI가 이미 포함됐다는 뜻이 아닙니다.
 
-## AI 에이전트에서 CLI로 편집
+## 한 줄 문구만 바꾸기
 
-저장소의 [hwpx-edit 스킬](.agents/skills/hwpx-edit/SKILL.md)은 OMP·Codex가 `.hwpx`의 일반 본문을 수정할 때 사용합니다. 스킬의 [보조 스크립트](.agents/skills/hwpx-edit/scripts/hwp_cli.py)와 Studio는 같은 Python 편집 엔진을 사용합니다. GUI나 별도 모델 호출 없이도 `inspect`로 읽고 `preview`로 변경 전후를 확인한 뒤 `edit`로 새 사본을 저장할 수 있습니다. 원래 작업 파일을 바꾸려면 `--in-place`를 지정하세요. [호출 예시와 JSON 규약](docs/user-guide.md#에이전트용-cli)
+같은 [hwpx-edit 스킬](.agents/skills/hwpx-edit/SKILL.md)의 `inspect` → `preview` → `edit`는 일반 본문에 한 번 나오는 한 줄 문구를 바꿀 때 사용합니다. 보고서 작성과 별개이며, GUI나 별도 모델 호출 없이 새 사본을 저장할 수 있습니다. 원래 작업 파일을 바꾸려면 `--in-place`를 지정하세요. [호출 예시와 JSON 규약](docs/user-guide.md#에이전트용-cli)
 
 ## Windows에 설치하기
 

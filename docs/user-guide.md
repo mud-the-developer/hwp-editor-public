@@ -1,5 +1,56 @@
 # HWP Editor 사용법
 
+## 양식을 살려 보고서 초안 만들기
+
+이 기능은 **소스 체크아웃의 [hwpx-edit 스킬](../.agents/skills/hwpx-edit/SKILL.md)**에서 사용합니다. [소스 가상환경](desktop-app.md#공통-gui)을 준비하고, 체크아웃에서 OMP·Codex를 여세요. 공통 GUI를 켤 필요는 없으며, 기존 Windows 배포 ZIP이나 GUI의 보고서 작성 버튼을 사용하는 절차가 아닙니다.
+
+문서 폴더에 편집 가능한 무서명 `.hwpx` 양식과 사용할 자료를 두고 에이전트에 요청하세요. 자료는 UTF-8 텍스트·Markdown·CSV·JSON, 텍스트를 추출할 수 있는 PDF, HWPX 본문을 사용할 수 있습니다. 스캔 PDF의 OCR을 대신하지 않습니다.
+
+> `hwpx-edit`로 이 폴더의 `사업보고서-양식.hwpx`에 이번 달 진행 상황을 정리해 줘. `현장회의록.md`와 `집계.csv`만 근거로 쓰고, 확인되지 않은 내용은 채워 넣지 마. 필요하면 진행 흐름을 도식으로 넣어 줘. 어떤 문단을 바꿀지와 근거를 먼저 보여 주고, 확인하면 원본을 건드리지 말고 `사업보고서-검토.hwpx`로 저장해 줘.
+
+사용자가 직접 작성하는 것은 이 요청뿐입니다. 에이전트가 쓸 수 있는 일반 본문 위치를 고르고, 실제 자료의 줄 또는 쪽 위치와 정확한 발췌를 근거로 제안에 기록합니다. 본문 인용의 표시 방식은 보고서 목적에 맞춰 요청할 수 있습니다. 근거가 부족하면 빈틈을 지어내지 않고 알리도록 하세요. 문단 번호, 원고 HWPX, 제안 JSON, 파일 해시는 사용자가 따로 준비하지 않습니다.
+
+편집은 선택한 일반 본문에만 적용합니다. 필요하면 같은 서식을 따르는 여러 문단으로 늘리고, 스킬에 포함된 [보고서·그림 작성 규칙](../.agents/skills/hwpx-edit/references/report-design.md)과 [로컬 그림 생성 도구](../.agents/skills/hwpx-edit/scripts/render_diagram.mjs)로 새 그림과 캡션을 넣을 수 있습니다. 기존 제목·표·그림을 고쳐 쓰는 기능은 아닙니다. 문단 수가 달라지면 쪽 나눔이 달라질 수 있습니다. 보조 스크립트는 모델을 호출하지 않지만, 외부 모델을 쓰는 에이전트에는 허용한 문서와 자료만 제공하세요.
+
+### 에이전트가 호출하는 보고서 CLI
+
+아래는 저장소 루트에서 실행하는 POSIX 셸 예시입니다. `workspace`를 실제 문서 폴더로 바꾸세요. Windows에서는 같은 체크아웃의 `.venv\Scripts\python.exe`와 스킬 스크립트를 사용하고, 인수는 각각 전달합니다. 별도 Python 환경에 의존성을 설치했다면 명령 이름 앞에 `--editor-root`와 신뢰하는 체크아웃의 절대 경로를 추가하세요.
+
+```sh
+helper='.agents/skills/hwpx-edit/scripts/hwp_cli.py'
+workspace="$HOME/Documents/HWP작업"
+.venv/bin/python -I -B "$helper" --workspace "$workspace" report-inspect \
+  --source '현장회의록.md' --source '집계.csv' -- '사업보고서-양식.hwpx'
+```
+
+`report-inspect`는 양식 해시, 본문 위치와 편집 가능 여부, 지정 자료의 해시와 위치별 발췌를 반환합니다. 에이전트가 그 응답으로 [제안 JSON](report-harness.md#에이전트용-보고서-cli)을 작성합니다. 다음 예시의 `proposal.json`은 그 제안을 담은 파일입니다. 에이전트는 파일을 만들지 않고 표준 입력에 직접 제안을 전달해도 됩니다.
+
+```sh
+.venv/bin/python -I -B "$helper" --workspace "$workspace" report-preview \
+  --source '현장회의록.md' --source '집계.csv' -- '사업보고서-양식.hwpx' \
+  < proposal.json
+```
+
+미리보기는 결과 파일을 쓰지 않습니다. 변경할 본문과 근거가 맞는지 확인하세요. 저장할 때는 같은 제안과 자료 목록을 다시 전달하고, `SOURCE_SHA`와 `CANDIDATE_SHA`에 **같은 미리보기 응답**의 원본·후보 SHA-256을 각각 사용합니다. 출력은 작업 폴더 안의 아직 없는 `.hwpx` 이름이어야 합니다.
+
+```sh
+.venv/bin/python -I -B "$helper" --workspace "$workspace" report-save \
+  --source '현장회의록.md' --source '집계.csv' --output '사업보고서-검토.hwpx' \
+  --expect-sha256 "$SOURCE_SHA" --expect-result-sha256 "$CANDIDATE_SHA" \
+  -- '사업보고서-양식.hwpx' < proposal.json
+```
+
+검토본을 열기 전에 저장 응답의 경로가 요청한 새 파일인지 확인하세요. 아래 명령으로 원본은 처음 읽은 `source_sha256`, 검토본은 미리보기의 후보 SHA-256과 일치하는지 각각 대조할 수 있습니다. 입력이 바뀌었으면 다시 읽고 새 미리보기를 검토하세요. 저장 결과가 불명확하면 새 파일을 먼저 확인하고 저장을 자동 재시도하지 마세요.
+
+```sh
+sha256sum "$workspace/사업보고서-양식.hwpx" "$workspace/사업보고서-검토.hwpx"  # Linux
+shasum -a 256 "$workspace/사업보고서-양식.hwpx" "$workspace/사업보고서-검토.hwpx"  # macOS
+```
+
+Windows PowerShell에서는 각 파일에 `Get-FileHash -Algorithm SHA256 -LiteralPath <파일경로>`를 사용합니다. 해시 대조는 파일이 확인한 후보와 같은지 보여 줄 뿐 내용이나 최종 배치를 승인하지 않습니다. 근거와 본문이 맞는지 확인하고 한글에서 글꼴·쪽 나눔·그림·인쇄 배치를 검토하세요.
+
+## GUI에서 저장본 보기
+
 **소스 버전:** [공통 GUI 실행](desktop-app.md#공통-gui)으로 HWP Studio를 엽니다. 문단 발췌를 대화 초안에 넣고 확인한 뒤 전송하세요. 이후의 시작 메뉴·터미널 단축키 설명은 Windows 배포 키트용입니다.
 
 시작 메뉴에서 **HWP Editor**를 열면 왼쪽에는 문서 미리보기, 오른쪽에는 oh-my-pi(OMP) 터미널이 표시됩니다. `rc.5`에서는 HWPX와 무서명·비보호 HWP5를 변환 없이 볼 수 있습니다. 아직 설치하지 않았다면 [Windows 설치 안내](desktop-app.md#이-키트로-설치하기)를 먼저 따르세요.
@@ -55,7 +106,7 @@ else { throw "HWPX 편집 실패 ($($proc.ExitCode)): $($err.GetAwaiter().GetRes
 
 ### 에이전트용 CLI
 
-이 저장소에서 OMP·Codex를 열면 `.agents/skills/` 아래의 [hwpx-edit 스킬](../.agents/skills/hwpx-edit/SKILL.md)을 발견할 수 있습니다. 별도 문서 폴더는 스킬 실행 위치가 아니라 `--workspace`로 전달합니다. 예를 들어 에이전트에 다음처럼 요청하세요.
+보고서가 아니라 고유한 한 줄 문구만 바꿀 때도 같은 [hwpx-edit 스킬](../.agents/skills/hwpx-edit/SKILL.md)을 사용합니다. 이 저장소에서 OMP·Codex를 열면 `.agents/skills/` 아래의 스킬을 발견할 수 있습니다. 별도 문서 폴더는 스킬 실행 위치가 아니라 `--workspace`로 전달합니다. 예를 들어 에이전트에 다음처럼 요청하세요.
 
 > `hwpx-edit` 스킬로 `회의록.hwpx`의 ‘검토 예정’을 ‘검토 완료’로 바꿔 줘. 변경을 미리 확인한 뒤 `회의록-수정.hwpx`에 저장해. 원본은 건드리지 마.
 

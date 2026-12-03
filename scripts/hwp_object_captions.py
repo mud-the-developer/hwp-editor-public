@@ -51,11 +51,13 @@ def _counts(nodes):
     return counts
 
 
-def bases(source_section, bounds, header, incoming):
+def bases(source_section, bounds, header, incoming, *, preserve_prior=False):
     start, end = bounds
     prefix = list(source_section)[:start]
     suffix = list(source_section)[end:]
-    outside = prefix + suffix
+    # For a new figure authored from this very form, earlier native numbers/links
+    # are unchanged. Never change the numbering of a later original object.
+    outside = suffix if preserve_prior else prefix + suffix
     begin = header.find(HH + "beginNum")
     if begin is None or any(begin.get(key) != "1" for key in ("pic", "tbl")):
         raise ValueError("Caption policy requires source picture/table starts of1")
