@@ -202,15 +202,18 @@ class ReportTableCliTests(ReportSkillCliCase):
         with zipfile.ZipFile(self.output) as out:
             self.assertEqual(tuple(map(text, self.grid(ET.fromstring(out.read(SECTION)))[-1])), ('합계', '34'))
 
-    def test_unrecognized_numeric_footer_cannot_leave_a_stale_aggregate(self):
-        for label, value in (('총액', '0'), ('총 금액', '7'), ('합산', '0'), ('', '0'), ('기타', '₩7,000')):
-            with self.subTest(label=label):
-                def footer(_section, table):
-                    cells = table.findall(HP + 'tr')[-1]
+    def test_unrecognized_numeric_row_cannot_leave_a_stale_aggregate(self):
+        cases = [(-1, label, value, (1, 4))
+                 for label, value in (('총액', '0'), ('총 금액', '7'), ('합산', '0'), ('', '0'), ('기타', '₩7,000'))]
+        cases += [(1, '총액', '0', (2, 4)), (0, '기타', '₩7,000', (1, 4))]
+        for index, label, value, band in cases:
+            with self.subTest(index=index, label=label):
+                def ambiguous(_section, table):
+                    cells = table.findall(HP + 'tr')[index]
                     for cell, original in zip(cells, (label, value)):
                         next(cell.iter(HP + 't')).text = original
-                self.template.write_bytes(table_form(footer))
-                _, proposal = self.manuscript()
+                self.template.write_bytes(table_form(ambiguous))
+                _, proposal = self.manuscript(band=band)
                 self.reject('report-preview', proposal, sources=[self.sheet])
 
         def titled(_section, table):
