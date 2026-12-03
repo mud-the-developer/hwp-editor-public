@@ -1,6 +1,7 @@
 """Build a template-derived rich donor with one inline, captioned PNG; compose owns the document write."""
 from copy import deepcopy
-import re
+from itertools import takewhile
+from unicodedata import category
 from xml.etree import ElementTree as ET
 
 import hwp_object_captions as captions
@@ -39,7 +40,10 @@ def _caption_pattern(source_body, position, proto):
     lead = prefix.text or ''
     if len(lead) > 40 or not review.single_line_xml_text(lead):
         raise ValueError('그림 번호 앞 문자열을 캡션 레이블로 확인할 수 없습니다.')
-    separator = re.match(r'[\s.:：·–—)）-]*', old_text.text or '')[0]
+    def separates(char):
+        return char.isspace() or category(char) in ('Pe', 'Pf', 'Pd') or char in '.:：·>＞'
+
+    separator = ''.join(takewhile(separates, old_text.text or ''))
     gap = int(previous.get('gap', '400'))
     if not 0 <= gap <= 7200:
         raise ValueError('기존 그림 캡션 간격을 안전하게 적용할 수 없습니다.')
