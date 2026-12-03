@@ -367,7 +367,61 @@ def _zip(source_raw, parts, added):
     return output.getvalue()
 
 
-def compose(source_raw, payload_raw, specification):
+def _same_style_png(source, donor, referenced):
+    """A source-derived donor may append referenced PNGs, never replace style resources."""
+    hpf = "Contents/content.hpf"
+    if not source.keys() <= donor.keys() or any(
+        donor[name] != value for name, value in source.items() if name not in (PART, hpf)
+    ):
+        raise ValueError("A template-derived diagram changed an original package member")
+    old, old_manifest = _manifest(source)
+    new, new_manifest = _manifest(donor)
+    additions = list(new_manifest)[len(old_manifest):]
+    if not additions or {a.get("id") for a in additions} != set(referenced):
+        raise ValueError("The figure donor must append exactly the referenced PNG manifest items")
+    assets = set()
+    for item in additions:
+        href = item.get("href", "")
+        if (item.tag != OPF + "item" or item.get("media-type") != "image/png"
+                or not re.fullmatch(r"BinData/[A-Za-z0-9_-]+\.png", href)
+                or href in source or href in assets):
+            raise ValueError("The figure donor contains an unsupported asset")
+        assets.add(href)
+        new_manifest.remove(item)
+    if assets != donor.keys() - source.keys() or node_hash([old]) != node_hash([new]):
+        raise ValueError("The figure donor changed the original manifest, metadata or spine")
+
+
+def _reserve_figure_line(host, picture, header, page, margin):
+    """An inline picture and its bottom caption share a line; reserve both, not just the raster."""
+    caption = picture.find(HP + "caption")
+    sub = caption.find(HP + "subList")
+    run = sub.find(HP + "p/" + HP + "run")
+    style = next((s for s in header.iter(HH + "charPr") if s.get("id") == run.get("charPrIDRef")), None)
+    if style is None:
+        raise ValueError("Cannot measure the caption in its template style")
+    size = picture.find(HP + "sz")
+    width, height, em = int(size.get("width")), int(size.get("height")), int(style.get("height"))
+    if min(width, height, em) <= 0:
+        raise ValueError("Invalid inline figure or caption geometry")
+    caption_width = int(sub.get("textWidth"))
+    if not 0 < caption_width <= width:
+        raise ValueError("Invalid inline caption text width")
+    # Conservatively allow a full em per character (including Korean), the counter and wrapping.
+    chars = sum(len(t.text or "") for t in caption.iter(HP + "t")) + 3
+    lines = max(1, (chars * em + caption_width - 1) // caption_width)
+    line_height = height + int(caption.get("gap")) + (lines * em * 8 + 4) // 5
+    page_height = int(page.get("height")) - sum(int(margin.get(k, "0")) for k in ("top", "bottom", "header", "footer"))
+    if line_height + em // 2 > page_height:
+        raise ValueError("The inline picture and caption cannot fit on the template page")
+    line = ET.SubElement(host, HP + "linesegarray")
+    ET.SubElement(line, HP + "lineseg", {
+        "textpos": "0", "vertpos": "0", "vertsize": str(line_height), "textheight": str(line_height),
+        "baseline": str(height), "spacing": str(em // 2), "horzpos": "0", "horzsize": str(width), "flags": "393216",
+    })
+
+
+def compose(source_raw, payload_raw, specification, *, report_slot=False):
     """Pure dry-run/compile. No approval, filesystem write or Native activation."""
     source = parts_from(source_raw)
     donor = parts_from(payload_raw)
@@ -386,7 +440,11 @@ def compose(source_raw, payload_raw, specification):
     modern_captions = captions.enabled(specification)
     start, end = target_range
     outside = list(old_section)[:start] + list(old_section)[end:]
-    if not modern_captions and any(
+    plain_nodes = {HP + k for k in ("p", "run", "t", "linesegarray", "lineseg")}
+    plain_report = report_slot and existing_context and all(
+        n.tag in plain_nodes for p in removed + incoming for n in p.iter()
+    )
+    if not modern_captions and not plain_report and any(
         node.tag == HP + "autoNum" and node.get("numType") == "PICTURE"
         for root in outside
         for node in root.iter()
@@ -430,6 +488,7 @@ def compose(source_raw, payload_raw, specification):
             target_range,
             review.xml_root(source["Contents/header.xml"]),
             incoming,
+            preserve_prior=report_slot,
         )
         caption_model = captions.inspect(incoming)
     else:
@@ -486,6 +545,11 @@ def compose(source_raw, payload_raw, specification):
             for node in root.iter(HC + "img")
         }
     )
+    if report_slot and not plain_report:
+        if not modern_captions or not pictures or any(n.tag not in plain_nodes for p in removed for n in p.iter()):
+            raise ValueError("A report slot may replace only plain form text with text or an inline figure")
+        _same_style_png(source, donor, referenced)
+        existing_context = True
     existing_ids = {node.get("id") for node in source_manifest}
     if None in existing_ids or len(existing_ids) != len(source_manifest):
         raise ValueError("Source package IDs are ambiguous")
@@ -579,6 +643,11 @@ def compose(source_raw, payload_raw, specification):
             raise ValueError("Caption model was not validated")
         captions.remap(caption_model, object_ids, field_ids, caption_offsets)
         captions.inspect(incoming, caption_offsets)
+    if report_slot and pictures:
+        for root in incoming:
+            pic = root.find(HP + "run/" + HP + "pic")
+            if pic is not None:
+                _reserve_figure_line(root, pic, header, page, margin)
     section = deepcopy(old_section)
     for node in list(section)[start:end]:
         section.remove(node)
@@ -600,6 +669,7 @@ def compose(source_raw, payload_raw, specification):
         len(incoming),
         added,
         caption_policy=specification.get("caption_policy"),
+        preserve_prior=report_slot,
     )
     report.update(
         {
@@ -623,7 +693,7 @@ def compose(source_raw, payload_raw, specification):
 
 
 def validate(
-    source_raw, candidate_raw, bounds, inserted_count, added, *, caption_policy=None
+    source_raw, candidate_raw, bounds, inserted_count, added, *, caption_policy=None, preserve_prior=False
 ):
     source = parts_from(source_raw)
     candidate = parts_from(candidate_raw)
@@ -722,7 +792,7 @@ def validate(
     if caption_policy is not None:
         captions.enabled({"caption_policy": caption_policy})
         imported = list(after)[start : start + inserted_count]
-        offsets = captions.bases(before, bounds, old_head, imported)
+        offsets = captions.bases(before, bounds, old_head, imported, preserve_prior=preserve_prior)
         model = captions.inspect(imported, offsets)
         old_ids = {
             node.get(key)

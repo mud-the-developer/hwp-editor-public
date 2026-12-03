@@ -1,0 +1,10 @@
+{
+  "name": "hwpx-report-diagram-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=22.12.0" },
+  "dependencies": {
+    "@antv/infographic": "0.2.20",
+    "puppeteer-core": "25.3.0"
+  }
+}
