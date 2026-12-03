@@ -1059,14 +1059,17 @@ def restore_live_checkpoint(workspace_root, path, checkpoint_id, *, expected_sha
             _require_editable_live_path(root, doc)
             with ExitStack() as held:
                 current = held.enter_context(_locked_read(doc))
-                if not _same_live_version(captured, os.fstat(current.fileno())):
+                opened = os.fstat(current.fileno())
+                # Windows CPython can return birth time for lstat().st_ctime and
+                # change time for fstat().st_ctime. Compare versions within each API.
+                if not os.path.samestat(captured, opened) or not _same_live_version(captured, doc.lstat()):
                     raise ValueError(changed)
                 view = memoryview(current_raw)
                 for offset in range(0, len(view), 1024 * 1024):
                     block = view[offset:offset + 1024 * 1024]
                     if current.read(len(block)) != block:
                         raise ValueError(changed)
-                if not _same_live_version(captured, os.fstat(current.fileno())):
+                if not _same_live_version(opened, os.fstat(current.fileno())):
                     raise ValueError(changed)
                 if os.name == "nt":
                     # Windows cannot replace the destination until the deny-delete handle closes.
