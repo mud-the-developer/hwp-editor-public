@@ -8,6 +8,8 @@ Invoke `PYTHON -I -B HELPER --workspace DIR COMMAND …`. Pass `--editor-root AB
 
 `report-inspect` returns `sections[]` in document order (`slot`, `text`, `writable`, style IDs and object counts) and `sources[]` (`file`, `sha256`, `excerpts[]` with `locator` and `text`). Look at the surrounding headings to identify the **body** beneath each. Choose original slots, not indices in a partially rewritten report. A `p5` slot in the form is unrelated to a `p5` PDF source locator. `L4` means a line in the text/extraction; for PDF, `p4` means the fourth physical page. One call takes 1–16 explicit materials, at most 64 KiB of extracted text per file and 256 KiB in total. If necessary request or create an authorized, clearly attributed smaller excerpt; never silently truncate sources and claim complete coverage.
 
+Keep the form baseline, proposed table rows and any layout decision in your working notes, not in this closed JSON schema. A table count in the inventory describes an existing object; it does not expose a writable table.
+
 ## Worked proposal
 
 For a fictional form whose `p5` is the body below “관찰 결과”, suppose `집계.csv` line 1 reads `확인건수,누락건수` and line 2 reads `20,4`. This is the *agent side* of writing an original paragraph; `intake` below is the JSON object returned by `report-inspect` for those real inputs. Do not reuse example locations, numbers or prose for a different report.

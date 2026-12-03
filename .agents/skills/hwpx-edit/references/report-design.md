@@ -2,6 +2,26 @@
 
 The user's template is the design system for the report. Keep its title, heading and body styles, column widths, margins, page setup, table grid, image geometry and caption conventions. Do not apply a new theme to the document to match a diagram.
 
+## Establish the form
+
+Before drafting, make a short working note for this exact template (`source_sha256`). Use `report-inspect` to locate sections, style IDs and objects; check their actual roles and appearance against the form in a trusted local viewer. A style ID alone does not identify a font or prove it rendered correctly. Reuse the note only for the same template version. The agent prepares it; it is not a new user input or proposal field.
+
+| What to inspect | What stays fixed |
+| --- | --- |
+| Sections and page | Heading order, writable areas, paper size, orientation, margins, columns, headers/footers, logos and sign-off areas. Record a page limit only if the form or request actually specifies one. |
+| Text and lists | For each role (title, heading, body, caption), record its exemplar, font, size and spacing. For lists, retain the original marker or native numbering, level, hanging indent and continuation/restart behavior. Do not type a bullet glyph in place of a native list. |
+| Tables and figures | Distinguish header, repeated data rows, totals and fixed labels. Note column order and widths, merges, borders, cell padding, alignment, caption placement and numbering. Keep existing picture frames and aspect ratios. |
+
+If a font is unavailable locally, record the substitution or uncertainty. Do not change the document's declared font to match the workstation. If you cannot identify an exemplar, mark it unknown rather than inventing a style.
+
+## Repeat table rows without redesigning the table
+
+For a designated repeating data table, changing the row count is not a layout exception. Use the same body-row exemplar for added records. Remove unused repeat rows or duplicates introduced in this draft, not populated original rows, required blanks or notes. Keep all in-scope records, the header, column widths, styles, units and caption. Preserve the total row and its formula; verify its value against the selected records. If you cannot preserve it, leave the table unchanged.
+
+For example, five source records and three blank data rows call for two more rows, not smaller type or two missing records. Two records may use two of those rows and omit the unused third if the form does not require it. Changing the columns, merges, headers, meaning of a total, or a fixed-size area is not a same-format resize.
+
+**Capability is separate from permission.** `hwpx-report-proposal-v1` does not write table cells or resize rows. With this helper, leave the native table intact and show the proposed rows with their sources as **not inserted**. Do not invent a `table` field, edit package XML, or silently deliver prose or a PNG instead. If the user needs another deliverable, let them choose; approval cannot add a missing editor operation.
+
 ## Choose the medium from the source
 
 | Reader needs to understand | Use | Verify |
@@ -20,6 +40,16 @@ Use the rubric without requiring a second skill install. If additional design gu
 3. Leave existing figure frames and captions intact. For a new image the helper accounts for the host paragraph's margins and indent, keeps the image proportions, and reuses the preceding simple native bottom caption's label, number format, styles and gap. Without such a caption the default is `그림 N. …` in the slot's style. A complex existing native caption is refused rather than silently restyled. Check separately for manually typed caption conventions or a required different language. Do not fabricate a figure number, flatten a table, or remove a citation field. If insertion is unsupported, distinguish a separately delivered asset from an embedded figure.
 4. Inspect the **generated image** at the intended size and then the **actual report**. Check all labels, clipping, margins, reading order, print contrast and nearby paragraphs. A successful renderer exit or PNG signature alone does not establish a correct figure or correct report pagination.
 
+## Review the saved pages
+
+Reopen the exact saved HWPX, not the source, a standalone PNG or the preview JSON. Compare the rendered pages to the original at the same scale, using the same local renderer where possible. Check the changed pages and all pages affected by reflow: list alignment and numbering, table borders and clipped cells, isolated headings, figure/caption separation, overlap, margins and missing glyphs. A natural extra page is not a defect unless the form has a fixed boundary.
+
+- **Within the baseline:** remove repetition without losing evidence or qualifications, use the existing paragraph/list style, or let text flow onto the next page. After a correction, preview again, save to a fresh agreed path and inspect the corrected pages. Do not reuse the earlier visual result.
+- **Outside the baseline:** stop before changing a fixed rule such as the font size, margins, table structure, section order, object proportions or a page cap. Use the host's `ask` tool when available; otherwise ask in the conversation. Identify the page and object, the problem, the least disruptive alternative and its tradeoff. Make “keep the form / pause” the default, even when you recommend an exception. Silence, timeout, cancellation or refusal leaves the form unchanged. Apply only the explicitly chosen exception, if supported, then render and check again.
+- **No usable render:** report which pages or fonts could not be checked and why. Hand back the draft as visually unverified; do not claim layout approval, request a blanket waiver, or launch Hancom automatically.
+
+Example Ask: “The figure caption falls on page 3, but you specified a two-page limit. I recommend allowing a third page so the type, margins and evidence stay intact. May I use three pages, or should I keep the two-page requirement and pause here?”
+
 ## Run the bundled AntV diagram tool
 
 `scripts/render_diagram.mjs` renders a fresh opaque PNG using AntV Infographic in a local, temporary Chromium profile. It accepts a closed label-only specification, not arbitrary HTML, SVG, URLs or code. Three layouts are available:
@@ -30,7 +60,7 @@ Use the rubric without requiring a second skill install. If additional design gu
 
 For unordered labels use `"kind":"list"`; for two named alternatives use `"kind":"comparison"` and two groups, e.g. `"items":[{"label":"Paper","items":["Manual check"]},{"label":"Revised","items":["Required fields marked"]}]`. Do not turn a correlation or an unordered list into a causal sequence. Use the actual report language and keep labels short enough for the final page width.
 
-For the first diagram only, use Node 22.12+ (tested with Node 24) and installed Chromium, Chrome or Edge. Copy the bundled `references/diagram-runtime/package.json` **and** `package-lock.json` into a new trusted tools directory outside the document folder and outside the installed skill, then run `npm ci --prefix ABSOLUTE_TOOLS_DIR --ignore-scripts --no-audit --no-fund`. Reuse that runtime later. Setup downloads pinned packages, not a browser; never install into the report folder or send the report to a renderer service. Text-only reports do not require Node.
+For the first diagram only, use Node 22.12+ (tested with Node 24) and installed Chromium, Chrome or Edge. Copy the bundled `references/diagram-runtime/package.json` **and** `package-lock.json` into a new trusted tools directory outside the document folder and outside the installed skill, then run `npm ci --prefix ABSOLUTE_TOOLS_DIR --ignore-scripts --no-audit --no-fund`. Reuse that runtime later. Setup downloads pinned packages, not a browser. Text-only HWPX reports do not need these diagram tools; HWP5 import still uses local Node.js.
 
 ```text
 node SKILL_DIR/scripts/render_diagram.mjs --runtime ABSOLUTE_TOOLS_DIR --spec figure.json --output NEW-figure.png
