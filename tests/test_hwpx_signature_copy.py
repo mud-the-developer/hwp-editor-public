@@ -167,6 +167,7 @@ class HwpxSignatureCopyTests(unittest.TestCase):
             fixture(extras=((SIGNATURE, SIG),), changes={MANIFEST: lambda _: protected_ref}),
             fixture(extras=((SIGNATURE, SIG),), changes={HEADER: lambda data: data.replace(b"<hh:head ", b'<hh:head writeProtected="1" ')}),
             fixture(extras=((SIGNATURE, SIG), ("META-INF/encryption.xml", b"<other/>"))),
+            fixture(extras=((SIGNATURE, SIG), ("META-INF/rights.xml", b'<rights xmlns="urn:vendor:policy"/>'))),
             fixture(extras=((SIGNATURE, SIG), ("ViewText/section0.xml", b"<other/>"))),
         ):
             with self.subTest(raw_length=len(raw)), self.assertRaisesRegex(ValueError, "보호|암호"):

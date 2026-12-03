@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -34,6 +35,13 @@ _STORAGE = {("docoptions",), ("bodytext",), ("bindata",), ("scripts",)}
 _SCRIPTS = {
     ("scripts", "defaultjscript"): bytes(16) + b"\xff" * 4,
     ("scripts", "jscriptversion"): b"\x01" + bytes(7),
+}
+# Hancom 5.x also writes its standard document bindings with no user code,
+# sometimes followed by an empty OnDocument_New callback (HWP5 spec, table 9).
+# Recognize only these exact decoded packets. Never interpret stored scripts.
+_EMPTY_HANCOM_SCRIPTS = {
+    "70a19e3984bf7f0dcda83499a9b1aeec3b2696f9e747cf0b721eb393f8818ae4",
+    "e1f35ff38336598f79448c84b41bcb508d53a552808454a76ee12691cb2c97e4",
 }
 _AUXILIARY = {
     ("fileheader",), ("docinfo",), ("prvimage",), ("prvtext",),
@@ -153,12 +161,15 @@ def _inspect_hwp5(raw: bytes) -> bool:
                         raise ValueError(_BAD_HWP)
                     signed = True
                 elif path in _SCRIPTS:
-                    if size > 64:
+                    if size > 512:
                         raise ValueError(_PROTECTED)
                     script = ole.openstream(parts).read()
                     if flags & 1:
-                        script = _inflate(script, 64)
-                    if script != _SCRIPTS[path]:
+                        script = _inflate(script, 512)
+                    if script != _SCRIPTS[path] and not (
+                        path == ("scripts", "defaultjscript")
+                        and hashlib.sha256(script).hexdigest() in _EMPTY_HANCOM_SCRIPTS
+                    ):
                         raise ValueError(_PROTECTED)
                 elif path in _AUXILIARY or path == _PUBLIC_KEY:
                     continue
@@ -180,6 +191,7 @@ def _inspect_hwp5(raw: bytes) -> bool:
 def _node_executable(workspace=None) -> Path:
     name = "node.exe" if os.name == "nt" else "node"
     excluded = (Path.cwd() if workspace is None else workspace).resolve()
+    identity = excluded.stat()
     for raw in os.environ.get("PATH", "").split(os.pathsep):
         directory = Path(raw.strip('"') if os.name == "nt" else raw)
         # Never let an empty or relative PATH entry select a workspace executable.
@@ -188,9 +200,15 @@ def _node_executable(workspace=None) -> Path:
             if candidate.is_relative_to(excluded):
                 continue
             if candidate.is_file() and os.access(candidate, os.X_OK):
-                resolved = candidate.resolve(strict=True)
-                if not resolved.is_relative_to(excluded):
-                    return resolved
+                try:
+                    resolved = candidate.resolve(strict=True)
+                    # Lexical comparisons miss aliases on case/normalization-insensitive
+                    # volumes. Check both the PATH spelling and the executable's target.
+                    parents = set(candidate.parents) | set(resolved.parents)
+                    if not any(os.path.samestat(identity, parent.stat()) for parent in parents):
+                        return resolved
+                except (OSError, RuntimeError):
+                    continue
     raise ValueError("HWP5 작업 사본 변환에 필요한 Node.js 실행 파일을 PATH에서 찾을 수 없습니다.")
 
 
