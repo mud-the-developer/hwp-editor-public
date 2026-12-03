@@ -115,6 +115,7 @@ def _inventory(raw):
         rows.append({'slot': f'p{i}', 'text': display[:8000], 'text_truncated': len(display) > 8000,
                      'style_id': node.get('styleIDRef'), 'paragraph_style_id': node.get('paraPrIDRef'),
                      'style_name': style.get('name') if style is not None else None,
+                     'character_style_ids': list(dict.fromkeys(r.get('charPrIDRef') for r in runs)),
                      'writable': plain, 'tables': tables, 'pictures': pictures})
     return rows
 
@@ -269,7 +270,7 @@ def preview(workspace, template, sources, proposal):
     inserted = []
     for idx, values, diagram, sec in sorted(work, key=lambda row:row[0], reverse=True):
         bounds = [idx,idx+1]
-        donor = project._donor(candidate, bounds, values, allow_empty_run=True)
+        donor = project._donor(candidate, bounds, values, report_slot=True)
         candidate, info = draft.compose(candidate, donor, {'target_range': bounds, 'payload_ranges': [[0, len(values)]]}, report_slot=True)
         change = {'slot': sec['slot'], 'before': info['old_text'], 'after': info['new_text'],
                   'evidence': [row['evidence'] for row in sec['paragraphs']]}

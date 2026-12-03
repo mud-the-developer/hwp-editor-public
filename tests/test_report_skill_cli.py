@@ -42,7 +42,7 @@ def child(node, path):
     return match
 
 
-def form(*, title=FORM[0], signed=False):
+def form(*, title=FORM[0], signed=False, flow=False):
     """Keep real blank package/layout parts and add nonadjacent, styled body slots."""
     data = BytesIO()
     with zipfile.ZipFile(BytesIO(blank_document())) as source, zipfile.ZipFile(data, "w") as target:
@@ -64,6 +64,8 @@ def form(*, title=FORM[0], signed=False):
                     style.attrib.update(attrs)
                     if collection == "paraProperties":
                         child(style, HH + "align").set("horizontal", "CENTER")
+                        if flow:
+                            child(style, HH + "margin/{http://www.hancom.co.kr/hwpml/2011/core}left").set("value", "7200")
                     group.append(style)
                     group.set("itemCnt", str(len(group)))
                 raw = ET.tostring(head, encoding="utf-8")
@@ -74,6 +76,8 @@ def form(*, title=FORM[0], signed=False):
                 for i, text in enumerate((title, *FORM[1:])):
                     para = section[i] if i < 2 else deepcopy(body)
                     para.set("id", str(i))
+                    if flow:
+                        para.attrib.update(pageBreak=str(int(i == 1)), columnBreak=str(int(i == 4)))
                     child(para, f"{HP}run/{HP}t").text = text
                     if i in (2, 5):
                         para.set("styleIDRef", "2")
@@ -278,6 +282,8 @@ class ReportSkillCliTests(unittest.TestCase):
         self.reject("report-preview", self.proposal(protected))
 
     def test_two_figures_keep_form_styles_native_tables_and_automatic_numbers(self):
+        self.original = form(flow=True)
+        self.template.write_bytes(self.original)
         # Produce an actual, decodable landscape PNG for both independently cited figures.
         import fitz
         pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 100, 24), False)
@@ -289,6 +295,10 @@ class ReportSkillCliTests(unittest.TestCase):
             section["figure"] = {"file": "절차.png", "sha256": digest(png), "caption": "기록 확인 절차",
                                  "evidence": section["paragraphs"][0]["evidence"]}
         preview = self.cli("report-preview", proposal)
+        first = proposal["sections"][0]["figure"]
+        first["caption"] = "근거에 없는 9999건"
+        self.reject("report-preview", proposal)
+        first["caption"] = "기록 확인 절차"
         self.cli("report-save", proposal, source_sha=preview["source_sha256"], result_sha=preview["sha256"])
         with zipfile.ZipFile(self.template) as original, zipfile.ZipFile(self.output) as new:
             self.assertEqual(new.read(HEADER), original.read(HEADER))
@@ -297,6 +307,14 @@ class ReportSkillCliTests(unittest.TestCase):
             self.assertEqual(ET.tostring(next(body.iter(HP + "tbl"))), ET.tostring(next(form_body.iter(HP + "tbl"))))
             figures = [p for p in body if p.find(HP + "run/" + HP + "pic") is not None]
             self.assertEqual([next(p.iter(HP + "autoNum")).get("num") for p in figures], ["1", "2"])
+            self.assertEqual([text(p) for p in body if p.get("pageBreak") == "1"], [DRAFT[0]])
+            self.assertEqual([text(p) for p in body if p.get("columnBreak") == "1"], [DRAFT[2]])
+            self.assertLess(int(next(figures[1].iter(HP + "sz")).get("width")),
+                            int(next(figures[0].iter(HP + "sz")).get("width")))
+            self.assertEqual({child(next(p.iter(HP + "caption")), HP + "subList/" + HP + "p").get("styleIDRef")
+                              for p in figures}, {"0"})
+            self.assertTrue(all(n.get("pageBreak", "0") == n.get("columnBreak", "0") == "0"
+                                for p in figures for n in p.iter(HP + "p")))
             for host in figures:
                 box = next(host.iter(HP + "sz"))
                 line = child(host, HP + "linesegarray/" + HP + "lineseg")

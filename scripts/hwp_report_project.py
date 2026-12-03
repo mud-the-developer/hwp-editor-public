@@ -794,9 +794,17 @@ def _grant(root, request_id):
     return directory, record, raw
 
 
-def _donor(source, bounds, paragraphs, *, allow_empty_run=False):
+def _continuation(paragraph):
+    """A form's explicit break precedes its slot, not every new paragraph inside it."""
+    for key in ("pageBreak", "columnBreak"):
+        if key in paragraph.attrib:
+            paragraph.set(key, "0")
+    return paragraph
+
+
+def _donor(source, bounds, paragraphs, *, report_slot=False):
     """Pure proposal adapter. The only document executor remains template.apply."""
-    _text_body(source, bounds, allow_empty_run=allow_empty_run)
+    _text_body(source, bounds, allow_empty_run=report_slot)
     parts = draft.parts_from(source)
     section = review.xml_root(parts[draft.PART])
     templates = draft.selected(section, [bounds])
@@ -805,6 +813,8 @@ def _donor(source, bounds, paragraphs, *, allow_empty_run=False):
         result.remove(node)
     for index, value in enumerate(paragraphs):
         node = deepcopy(templates[min(index, len(templates) - 1)])
+        if report_slot and index >= len(templates):
+            _continuation(node)
         runs = node.findall(draft.HP + "run")
         template = deepcopy(runs[0])
         for child in list(template):
