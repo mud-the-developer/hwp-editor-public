@@ -317,6 +317,28 @@ class ReportSkillCliTests(unittest.TestCase):
             para["calculations"] = [bad]
             self.reject("report-preview", proposal)
 
+    def test_grouped_amounts_are_whole_and_csv_separators_stay_separate(self):
+        amount = "합계는 1,000원이다."
+        for filename, line, quote, correct, wrong in (
+            ("액수.md", amount, amount, "1000원", "0원"),
+            ("액수.csv", '수입,"1,000원"', "1,000원", "1,000원", "0원"),
+            ("분리.csv", "1,000", "1,000", "0원", "1000원"),
+            ("분리.jsonl", "[1,234]", "1,234", "234원", "1234원"),
+        ):
+            with self.subTest(filename=filename):
+                sources = [filename]
+                (self.root / filename).write_text(line, encoding="utf-8")
+                intake = self.cli("report-inspect", sources=sources)
+                proposal = self.proposal(intake)
+                row = {"text": correct, "evidence": [{"file": filename, "locator": "L1", "quote": quote}]}
+                proposal["sections"] = [{"slot": "p1", "paragraphs": [row]}]
+                self.assertEqual(self.cli("report-preview", proposal, sources=sources)["changes"][0]["after"], [correct])
+                row["text"] = wrong
+                self.reject("report-preview", proposal, sources=sources)
+                if filename == "액수.md":
+                    row["evidence"][0]["quote"] = "000원"
+                    self.reject("report-preview", proposal, sources=sources)
+
     def test_refuses_protected_slots_bad_templates_and_invalid_evidence(self):
         proposal = self.proposal(self.cli("report-inspect"))
         preview = self.cli("report-preview", proposal)
