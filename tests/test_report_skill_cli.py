@@ -342,6 +342,9 @@ class ReportSkillCliTests(unittest.TestCase):
             ("액수.csv", '수입,"1,000원"', "1,000원", "1,000원", "0원"),
             ("분리.csv", "1,000", "1,000", "0원", "1000원"),
             ("분리.jsonl", "[1,234]", "1,234", "234원", "1234원"),
+            ("금액.json", '{"amount":1e6}', "1e6", "1000000원", "6원"),
+            ("농도.md", "농도 1.5E-3 mol", "1.5E-3 mol", "0.0015 mol", "3 mol"),
+            ("장치.md", "GPU A100 2대", "GPU A100 2대", "A100 GPU 2대", "100대"),
         ):
             with self.subTest(filename=filename):
                 sources = [filename]
@@ -356,6 +359,39 @@ class ReportSkillCliTests(unittest.TestCase):
                 if filename == "액수.md":
                     row["evidence"][0]["quote"] = "000원"
                     self.reject("report-preview", proposal, sources=sources)
+                for fragment in {"금액.json": ["6"], "농도.md": ["3"], "장치.md": ["100"]}.get(filename, []):
+                    row["evidence"][0]["quote"] = fragment
+                    self.reject("report-preview", proposal, sources=sources)
+
+    def test_new_picture_reuses_bracketed_caption_without_copying_its_old_title(self):
+        import fitz
+        import hwp_template_draft as draft
+        from hwp_object_captions import POLICY
+        from hwp_report_figure import diagram_donor
+
+        pixels = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 80, 20), False)
+        pixels.clear_with(255)
+        png = pixels.tobytes("png")
+
+        def insert(raw, index, title):
+            bounds = [index, index + 1]
+            donor = diagram_donor(raw, bounds, ["각 절의 본문"], png, title)
+            return draft.compose(raw, donor, {"target_range": bounds, "payload_ranges": [[0, 2]],
+                                              "caption_policy": POLICY}, report_slot=True)[0]
+
+        first = insert(self.original, 1, "이전 절차")
+        for left, right in (("<", ">"), ("[", "]"), ("〈", "〉"), ("「", "」"), ("【", "】")):
+            with self.subTest(delimiter=left+right):
+                parts = draft.parts_from(first)
+                section = ET.fromstring(parts[SECTION])
+                cap = next(section.iter(HP + "caption"))
+                lead, tail = list(cap.iter(HP + "t"))
+                lead.text, tail.text = left + "그림 ", right + " 이전 절차"
+                parts[SECTION] = draft._xml(section)
+                both = insert(draft._zip(first, parts, []), 5, "새 검토 절차")
+                rendered_text = draft.texts(list(ET.fromstring(draft.parts_from(both)[SECTION])))
+                self.assertIn(left + "그림 1" + right + " 이전 절차", rendered_text)
+                self.assertIn(left + "그림 2" + right + " 새 검토 절차", rendered_text)
 
     def test_refuses_protected_slots_bad_templates_and_invalid_evidence(self):
         proposal = self.proposal(self.cli("report-inspect"))

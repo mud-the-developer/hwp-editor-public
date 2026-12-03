@@ -16,7 +16,10 @@ SCHEMA = 'hwpx-report-proposal-v1'
 MAX_LOCATIONS = 10000
 MAX_SECTIONS = 32
 MAX_SOURCES = 16
-NUMBER = re.compile(r"(?:(?<![0-9A-Za-z])[-+−])?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)")
+DECIMAL = r"(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+"
+NUMBER = re.compile(rf"(?:(?<![0-9A-Za-z])[-+−])?(?:{DECIMAL})(?:[eE][-+−]?[0-9]+)?")
+WORD = r"[A-Za-z_][A-Za-z_0-9]*(?:[.-][A-Za-z_0-9]+)*"
+TOKENS = re.compile(rf"(?P<name>{WORD}|[0-9]+(?:\.[0-9]+){{2,}})|(?P<number>{NUMBER.pattern})(?P<suffix>{WORD})?")
 # Grouping commas are valid inside a quoted field/string, not between distinct values.
 CSV_FIELDS = re.compile(r'"(?:[^"]|"")*"|[^,"]+')
 JSON_FIELDS = re.compile(r'"(?:[^"\\]|\\.)*"|[^,"]+')
@@ -141,6 +144,17 @@ def intake(workspace, template, sources):
                  'sections': _inventory(raw), 'sources': docs}
 
 
+def _tokens(text, left, right):
+    for match in TOKENS.finditer(text, left, right):
+        if match['number'] or any(c.isdecimal() for c in match[0]):
+            yield match
+
+
+def _token_value(match):
+    # Identifiers (A100, x86, H.264, 5G) are evidence only for the exact name, not a measurement.
+    return match[0] if match['name'] or match['suffix'] else _number(match[0])
+
+
 def _cited_numbers(file, source, quote):
     """Only complete tokens inside the quote count. Cutting '000' out of '1,000' cannot establish zero."""
     start = source.index(quote)
@@ -152,10 +166,9 @@ def _cited_numbers(file, source, quote):
         if left >= stop:
             break
         if right > start:
-            for match in NUMBER.finditer(source, left, right):
-                token = match[0]
-                if start <= match.start() and match.end() <= stop and len(token) <= 32:
-                    yield _number(token)
+            for match in _tokens(source, left, right):
+                if start <= match.start() and match.end() <= stop:
+                    yield _token_value(match)
 
 
 def _citations(cites, lookup):
@@ -174,8 +187,12 @@ def _citations(cites, lookup):
 
 def _number(token):
     if not isinstance(token, str) or len(token) > 32 or not NUMBER.fullmatch(token):
-        raise ValueError('계산값은 부호와 소수점을 쓸 수 있는 32자 이하의 십진수 문자열이어야 합니다.')
-    return Fraction(token.replace(',', '').replace('−', '-'))
+        raise ValueError('계산값은 32자 이하의 십진수 또는 지수 표기 문자열이어야 합니다.')
+    literal = token.replace(',', '').replace('−', '-').lower()
+    _, exponent, power = literal.partition('e')
+    if exponent and abs(int(power)) > 64:
+        raise ValueError('검산할 지수의 절댓값이 64를 넘습니다.')
+    return Fraction(literal)
 
 
 def _check_numbers(text, available, calculations):
@@ -201,9 +218,9 @@ def _check_numbers(text, available, calculations):
         if computed != _number(calc['result']):
             raise ValueError('계산 결과가 근거의 산식과 일치하지 않습니다.')
         available.add(computed)
-    missing = [t for t in NUMBER.findall(text) if _number(t) not in available]
+    missing = [m[0] for m in _tokens(text, 0, len(text)) if _token_value(m) not in available]
     if missing:
-        raise ValueError('문단에 인용이나 검산 근거가 없는 수치가 있습니다: ' + ', '.join(missing))
+        raise ValueError('문단에 인용이나 검산 근거가 없는 수치 또는 식별자가 있습니다: ' + ', '.join(missing))
 
 
 def preview(workspace, template, sources, proposal):
