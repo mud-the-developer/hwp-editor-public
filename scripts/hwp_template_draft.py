@@ -94,7 +94,7 @@ def parts_from(raw):
     parts = review.archive(BytesIO(raw))
     if {name for name in parts if review.SECTIONS.fullmatch(name)} != {PART}:
         raise ValueError("Only one explicitly selected HWPX section is supported")
-    if any("signat" in name.lower() or "encrypt" in name.lower() for name in parts):
+    if any(review.signature_or_encryption_part(name) for name in parts):
         raise ValueError("Signed or encrypted input is unsupported")
     for name in (PART, "Contents/header.xml", "Contents/content.hpf"):
         blob = parts[name]

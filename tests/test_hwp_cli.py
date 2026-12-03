@@ -59,7 +59,7 @@ class AgentCliTests(unittest.TestCase):
 
     def test_workspace_is_required_even_from_the_document_directory_or_without_editor_root(self):
         command = [sys.executable, "-I", "-B", str(CLI)]
-        change = ["edit", self.doc.name, "--find=검토 예정", "--replace=완료", "--in-place",
+        change = ["edit", self.doc.name, "--find=검토 예정", "--replace=완료", "--output", "copy.hwpx",
                   "--expect-sha256", self.sha, "--expect-result-sha256", self.sha]
         for editor_root in ([], ["--editor-root", REPO]):
             with self.subTest(editor_root=editor_root):
@@ -116,21 +116,23 @@ class AgentCliTests(unittest.TestCase):
         studio.dispatch("document.edit", {**change, "candidate_sha256": manual["sha256"]}, selected["revision"])
         self.assertEqual(self.doc.read_bytes(), copy.read_bytes())
 
-    def test_in_place_requires_explicit_intent_and_refuses_stale_input(self):
+    def test_immutable_input_and_fresh_output_required_even_for_unsigned_hwpx(self):
         change = (self.doc.name, "--find=검토 예정", "--replace=완료")
-        candidate = self.cli("preview", *change, "--expect-sha256", self.sha)["sha256"]
+        candidate = self.cli("preview", *change)["sha256"]
         binding = ("--expect-sha256", self.sha, "--expect-result-sha256", candidate)
-        self.cli("edit", *change, "--in-place", "--expect-result-sha256", candidate, code=2)
-        self.cli("edit", *change, "--in-place", "--expect-sha256", self.sha, code=2)
         self.cli("edit", *change, *binding, code=2)
+        self.cli("edit", *change, *binding, "--in-place", code=2)
+        self.cli("edit", *change, *binding, "--output", self.doc.name, code=3)
+        self.cli("edit", *change, *binding, "--output", "사본.hwp", code=3)
+        dest = ("--output", "사본.hwpx")
+        self.cli("edit", *change, *dest, "--expect-sha256", self.sha, code=2)
+        self.cli("edit", *change, *dest, "--expect-result-sha256", candidate, code=2)
         self.assertEqual(self.doc.read_bytes(), self.original)
-        self.assertFalse((self.root / ".hwpreview").exists())
-        receipt = self.cli("edit", *change, *binding, "--in-place")
-        saved = self.doc.read_bytes()
-        self.assertEqual(hashlib.sha256(saved).hexdigest(), receipt["sha256"])
-        stale = self.cli("edit", *change, *binding, "--in-place", code=3)
-        self.assertIn("바뀌었", stale["error"])
-        self.assertEqual(self.doc.read_bytes(), saved)
+        changed = fixture(text="검토 예정, 외부 변경")
+        self.doc.write_bytes(changed)
+        self.cli("edit", *change, *binding, *dest, code=3)
+        self.assertEqual(self.doc.read_bytes(), changed)
+        self.assertEqual(list(self.root.iterdir()), [self.doc])
 
     def test_edit_refuses_a_busy_source_without_publishing_or_seeding_history(self):
         from hwp_workspace import _edit_reservation
@@ -138,7 +140,7 @@ class AgentCliTests(unittest.TestCase):
         change = (self.doc.name, "--find=검토 예정", "--replace=완료")
         candidate = self.cli("preview", *change)["sha256"]
         with _edit_reservation(self.doc):
-            self.cli("edit", *change, "--in-place", "--expect-sha256", self.sha, "--expect-result-sha256", candidate, code=3)
+            self.cli("edit", *change, "--output", "사본.hwpx", "--expect-sha256", self.sha, "--expect-result-sha256", candidate, code=3)
         self.assertEqual(self.doc.read_bytes(), self.original)
         self.assertFalse((self.root / ".hwpreview/history").exists())
         self.assertFalse((self.root / ".hwpreview/originals").exists())
@@ -164,10 +166,11 @@ class AgentCliTests(unittest.TestCase):
         with (patch.object(hwp_workspace, "edit_live_phrase", fail_after_publish),
               patch.object(sys, "path", sys.path.copy()), redirect_stdout(stdout), redirect_stderr(stderr)):
             code = main(["--editor-root", str(REPO), "--workspace", str(self.root), "edit", *change,
-                         "--in-place", "--expect-sha256", self.sha, "--expect-result-sha256", candidate])
+                         "--output", "사본.hwpx", "--expect-sha256", self.sha, "--expect-result-sha256", candidate])
         self.assertEqual((code, stdout.getvalue()), (1, ""))
         self.assertEqual(json.loads(stderr.getvalue()), {"ok": False, "error": "post-publication failure"})
-        self.assertEqual(hashlib.sha256(self.doc.read_bytes()).hexdigest(), candidate)
+        self.assertEqual(hashlib.sha256((self.root / "사본.hwpx").read_bytes()).hexdigest(), candidate)
+        self.assertEqual(self.doc.read_bytes(), self.original)
 
     def test_pagination_is_bound_to_a_revision_and_complex_text_is_not_reported_as_plain(self):
         self.doc.write_bytes(fixture(body='<hp:t>첫 구간</hp:t><hp:t>둘째</hp:t>'.encode()))
@@ -186,11 +189,11 @@ class AgentCliTests(unittest.TestCase):
         repeated = fixture(text="반복 반복")
         self.doc.write_bytes(repeated)
         self.cli("preview", self.doc.name, "--find=반복", "--replace=한번", code=1)
-        self.cli("edit", self.doc.name, "--find=반복", "--replace=한번", "--in-place",
+        self.cli("edit", self.doc.name, "--find=반복", "--replace=한번", "--output", "사본.hwpx",
                  "--expect-sha256", hashlib.sha256(repeated).hexdigest(), "--expect-result-sha256", self.sha, code=3)
         for raw in (b'{"find":"x","find":"y","replace":"z"}', b'{"find":false,"replace":"z"}', b'\xff'):
             with self.subTest(raw=raw):
-                self.cli("edit", self.doc.name, "--stdin", "--in-place", "--expect-sha256", self.sha,
+                self.cli("edit", self.doc.name, "--stdin", "--output", "사본.hwpx", "--expect-sha256", self.sha,
                          "--expect-result-sha256", self.sha, stdin=raw, code=2)
         self.doc.write_bytes(fixture(extra=("META-INF/data.rdf", b'<s:Signature xmlns:s="http://www.w3.org/2000/09/xmldsig#"/>')))
         self.cli("inspect", self.doc.name, code=1)
