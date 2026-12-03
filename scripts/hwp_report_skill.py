@@ -16,7 +16,10 @@ SCHEMA = 'hwpx-report-proposal-v1'
 MAX_LOCATIONS = 10000
 MAX_SECTIONS = 32
 MAX_SOURCES = 16
-NUMBER = re.compile(r"(?<![0-9A-Za-z])[-+]?[0-9]+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?")
+NUMBER = re.compile(r"(?:(?<![0-9A-Za-z])[-+−])?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)")
+# Grouping commas are valid inside a quoted field/string, not between distinct values.
+CSV_FIELDS = re.compile(r'"(?:[^"]|"")*"|[^,"]+')
+JSON_FIELDS = re.compile(r'"(?:[^"\\]|\\.)*"|[^,"]+')
 
 
 def _closed(obj, fields, label):
@@ -137,26 +140,45 @@ def intake(workspace, template, sources):
                  'sections': _inventory(raw), 'sources': docs}
 
 
+def _cited_numbers(file, source, quote):
+    """Only complete tokens inside the quote count. Cutting '000' out of '1,000' cannot establish zero."""
+    start = source.index(quote)
+    stop = start + len(quote)
+    lower = file.lower()
+    fields = CSV_FIELDS if lower.endswith('.csv') else JSON_FIELDS if lower.endswith(('.json', '.jsonl')) else None
+    spans = (f.span() for f in fields.finditer(source)) if fields else ((0, len(source)),)
+    for left, right in spans:
+        if left >= stop:
+            break
+        if right > start:
+            for match in NUMBER.finditer(source, left, right):
+                token = match[0]
+                if start <= match.start() and match.end() <= stop and len(token) <= 32:
+                    yield _number(token)
+
+
 def _citations(cites, lookup):
     if not isinstance(cites,list) or not 1 <= len(cites) <= 24:
         raise ValueError('각 작성 문단과 그림에는 선택한 자료의 인용 근거가 필요합니다.')
+    available = set()
     for item in cites:
         _closed(item, ('file','locator','quote'), '인용 근거')
         key = (_line(item['file'],512,'자료 이름'), _line(item['locator'],32,'근거 위치'))
         quote = _line(item['quote'],1000,'근거 발췌')
         if key not in lookup or quote not in lookup[key]:
             raise ValueError(f'선택한 원문에서 인용을 확인할 수 없습니다: {key[0]} {key[1]}')
+        available.update(_cited_numbers(key[0], lookup[key], quote))
+    return available
 
 
 def _number(token):
     if not isinstance(token, str) or len(token) > 32 or not NUMBER.fullmatch(token):
         raise ValueError('계산값은 부호와 소수점을 쓸 수 있는 32자 이하의 십진수 문자열이어야 합니다.')
-    return Fraction(token)
+    return Fraction(token.replace(',', '').replace('−', '-'))
 
 
-def _check_numbers(text, evidence, calculations):
+def _check_numbers(text, available, calculations):
     """Check local numeric provenance; units, comparability and meaning still require review."""
-    available = {_number(t) for e in evidence for t in NUMBER.findall(e['quote'])}
     if not isinstance(calculations, list) or len(calculations) > 24:
         raise ValueError('한 문단의 계산은 최대 24개입니다.')
     for calc in calculations:
@@ -216,23 +238,27 @@ def preview(workspace, template, sources, proposal):
                 keys.add('calculations')
             _closed(row, keys, '작성 문단')
             values.append(_line(row['text'], 8000, '작성 문단'))
-            _citations(row['evidence'], lookup)
-            _check_numbers(values[-1], row['evidence'], row.get('calculations', []))
+            available = _citations(row['evidence'], lookup)
+            _check_numbers(values[-1], available, row.get('calculations', []))
             count += len(values[-1])
         if count>60000:
             raise ValueError('원고 전체가 60,000자를 넘습니다.')
         diagram = None
         if 'figure' in sec:
             spec = sec['figure']
-            _closed(spec, ('file','sha256','caption','evidence'),'그림')
-            _citations(spec['evidence'],lookup)
+            figure_fields = {'file', 'sha256', 'caption', 'evidence'}
+            if isinstance(spec, dict) and 'calculations' in spec:
+                figure_fields.add('calculations')
+            _closed(spec, figure_fields, '그림')
+            caption = _line(spec['caption'], 240, '그림 설명')
+            _check_numbers(caption, _citations(spec['evidence'], lookup), spec.get('calculations', []))
             picpath = _path(ws.work_folder(workspace), spec['file'])
             if picpath.suffix.lower() != '.png':
                 raise ValueError('문서에 넣을 그림은 PNG여야 합니다.')
             image = project._capture(picpath,8*1024*1024)
             if review.digest(image) != spec['sha256']:
                 raise ValueError('검토한 그림과 현재 PNG가 다릅니다.')
-            diagram = (image, _line(spec['caption'],240,'그림 설명'))
+            diagram = (image, caption)
         if not diagram and values == [context['sections'][writable[slot]]['text']]:
             raise ValueError('원문과 동일한 문단은 수정 대상으로 넣지 마세요.')
         work.append((writable[slot], values, diagram, sec))
