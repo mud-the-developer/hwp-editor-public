@@ -24,11 +24,21 @@ def sha256(value):
 
 
 def arguments(argv):
-    parser = Parser(description="로컬 HWPX 본문 조회·미리보기·편집. GUI나 모델을 시작하지 않습니다.", allow_abbrev=False)
+    parser = Parser(description="양식과 근거로 HWPX 보고서를 작성하거나 문구를 교정합니다. 도우미는 모델을 호출하지 않습니다.", allow_abbrev=False)
     parser.add_argument("--workspace", type=Path, required=True, metavar="DIR", help="작업 폴더 (상대 또는 절대 경로)")
     parser.add_argument("--editor-root", type=Path, metavar="DIR",
                         help="신뢰한 HWP Editor 소스의 절대 경로 (기본: 편집기 .venv의 상위 폴더)")
     commands = parser.add_subparsers(dest="command", required=True)
+    for name, description in (("report-inspect", "양식 작성 위치와 선택 자료 읽기"),
+                              ("report-preview", "에이전트의 출처별 원고와 실제 결과 미리보기"),
+                              ("report-save", "검토한 보고서를 별도 HWPX 초안으로 저장")):
+        cmd = commands.add_parser(name, help=description, description=description, allow_abbrev=False)
+        cmd.add_argument("file", type=Path, metavar="TEMPLATE.hwpx")
+        cmd.add_argument("--source", action="append", required=True, metavar="FILE", help="선택한 근거 자료. 여러 파일은 반복 지정")
+        if name == "report-save":
+            cmd.add_argument("--output", type=Path, required=True, metavar="NEW.hwpx")
+            cmd.add_argument("--expect-sha256", type=sha256, required=True)
+            cmd.add_argument("--expect-result-sha256", type=sha256, required=True)
     for name, help_text in (("inspect", "일반 본문과 현재 파일 해시 조회"), ("preview", "검증된 변경 전후 조회 (저장 안 함)"),
                             ("edit", "확인한 저장본을 새 사본 또는 현재 파일에 저장")):
         command = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
@@ -49,14 +59,12 @@ def arguments(argv):
                 dest.add_argument("--in-place", action="store_true", help="현재 작업 파일을 변경")
                 dest.add_argument("--output", type=Path, metavar="NEW.hwpx", help="기존 파일을 덮어쓰지 않고 새 사본으로 저장")
     args = parser.parse_args(argv)
-    if args.command != "inspect" and (args.find is None) != (args.replace is None):
+    if args.command in ("preview", "edit") and (args.find is None) != (args.replace is None):
         raise UsageError("--find와 --replace를 함께 지정하거나 --stdin만 사용하세요.")
     return args
 
 
-def phrases(args):
-    if not args.stdin:
-        return args.find, args.replace
+def stdin_object():
     if sys.stdin.isatty():
         raise UsageError("--stdin에는 UTF-8 JSON을 파이프로 전달하세요.")
     from hwp_review import parse_json
@@ -69,6 +77,13 @@ def phrases(args):
         data = parse_json(raw.decode("utf-8"))
     except (ValueError, RecursionError) as error:
         raise UsageError("올바른 UTF-8 JSON 객체 하나를 전달하세요.") from error
+    return data
+
+
+def phrases(args):
+    if not args.stdin:
+        return args.find, args.replace
+    data = stdin_object()
     if not isinstance(data, dict) or data.keys() != {"find", "replace"} or not all(isinstance(v, str) for v in data.values()):
         raise UsageError("표준 입력 JSON에는 문자열 find와 replace만 필요합니다.")
     return data["find"], data["replace"]
@@ -96,8 +111,20 @@ def main(argv=None):
 
         root = args.workspace.absolute()  # Preserve lexical paths for the shared link/protected-path checks.
         if args.file.suffix.lower() != ".hwpx":
-            raise ValueError("이 CLI는 .hwpx 일반 본문 전용입니다. 구형 .hwp는 수정하지 않습니다.")
-        if args.command == "inspect":
+            raise ValueError("양식과 편집 대상은 .hwpx여야 합니다. 구형 .hwp는 수정하지 않습니다.")
+        if args.command.startswith("report-"):
+            import hwp_report_skill as report
+            if args.command == "report-inspect":
+                _, result = report.intake(root, args.file, args.source)
+            elif args.command == "report-preview":
+                _, result = report.preview(root, args.file, args.source, stdin_object())
+            else:
+                try:
+                    result = report.save(root, args.file, args.source, stdin_object(), args.output,
+                                         args.expect_sha256, args.expect_result_sha256)
+                except EditRefused as error:
+                    return refused(error)
+        elif args.command == "inspect":
             result = inspect_live_text(root, args.file, offset=args.offset, limit=args.limit, expected_sha256=args.expect_sha256)
         else:
             find, replace = phrases(args)
@@ -108,13 +135,17 @@ def main(argv=None):
                     result = edit_live_phrase(root, args.file, find, replace, output=args.output,
                                               expected_sha256=args.expect_sha256, expected_result_sha256=args.expect_result_sha256)
                 except EditRefused as error:
-                    print(json.dumps({"ok": False, "written": False, "error": str(error)}, ensure_ascii=False), file=sys.stderr)
-                    return 3
+                    return refused(error)
     except Exception as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2 if isinstance(error, UsageError) else 1
-    print(json.dumps({"ok": True, "command": args.command, "written": args.command == "edit", **result}, ensure_ascii=False))
+    print(json.dumps({"ok": True, "command": args.command, "written": args.command in ("edit", "report-save"), **result}, ensure_ascii=False))
     return 0
+
+
+def refused(error):
+    print(json.dumps({"ok": False, "written": False, "error": str(error)}, ensure_ascii=False), file=sys.stderr)
+    return 3
 
 
 if __name__ == "__main__":

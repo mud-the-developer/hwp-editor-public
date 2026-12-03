@@ -632,7 +632,7 @@ def _bounds(marker, original, ids):
     return [indexes[0], indexes[-1] + 1]
 
 
-def _text_body(raw, bounds):
+def _text_body(raw, bounds, *, allow_empty_run=False):
     nodes = draft.selected(_body(raw), [bounds])
     if any(_objects(node) for node in nodes):
         raise ValueError("선택 범위에 표·그림·컨트롤이 있습니다. 해당 객체를 보존하는 준비된 HWPX 입력을 사용하세요.")
@@ -644,7 +644,8 @@ def _text_body(raw, bounds):
         if any(list(item) for run in runs for item in run if item.tag == draft.HP + "t"):
             raise ValueError("복합 인라인 텍스트는 준비된 HWPX 입력이 필요합니다.")
         text_nodes = [item for run in runs for item in run if item.tag == draft.HP + "t"]
-        if not text_nodes:
+        vacant = len(runs) == 1 and not len(runs[0]) and not (runs[0].text or "").strip()
+        if not text_nodes and not (allow_empty_run and vacant):
             raise ValueError("일반 본문에는 실제 텍스트 요소가 필요합니다. 준비된 HWPX를 사용하세요.")
         value = "".join(item.text or "" for item in text_nodes)
         if (value and not value.strip()) or len(value) > 8000:
@@ -793,9 +794,9 @@ def _grant(root, request_id):
     return directory, record, raw
 
 
-def _donor(source, bounds, paragraphs):
+def _donor(source, bounds, paragraphs, *, allow_empty_run=False):
     """Pure proposal adapter. The only document executor remains template.apply."""
-    _text_body(source, bounds)
+    _text_body(source, bounds, allow_empty_run=allow_empty_run)
     parts = draft.parts_from(source)
     section = review.xml_root(parts[draft.PART])
     templates = draft.selected(section, [bounds])
