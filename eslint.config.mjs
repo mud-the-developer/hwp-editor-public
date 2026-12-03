@@ -56,7 +56,7 @@ export default [
     rules: browserSafetyRules,
   },
   {
-    files: ['native/HWPReview.Native/ViewerAssets/*.js'],
+    files: ['native/HWPReview.Native/ViewerAssets/*.js', 'gui/*.{js,mjs}'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: globals.browser },
     rules: browserSafetyRules,
   },

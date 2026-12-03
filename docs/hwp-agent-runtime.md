@@ -2,6 +2,12 @@
 
 이 문서는 HWP Editor의 GUI/고급 SDK 계약입니다. 기본 OMP 실행 지침은 프로젝트의 편집 가능한 `HWPReview.md`에 두며 기존 파일은 덮어쓰지 않습니다. 공개 소스: <https://github.com/mud-the-developer/hwp-editor-public>
 
+공통 GUI의 OMP는 기존 WPF 터미널과 세션을 공유하지 않습니다. 사용자가 연결한 작업 폴더에서 Paseo를 통해 대화하며, 실제 권한 요청은 별도 카드에서 응답합니다. [공통 GUI 시작·연결](desktop-app.md#공통-gui)
+
+외부 에이전트는 [hwpx-edit 스킬](../.agents/skills/hwpx-edit/SKILL.md)과 [보조 스크립트](user-guide.md#에이전트용-cli)로 일반 본문을 편집합니다. Studio의 직접 편집은 같은 `hwp_workspace.preview_live_phrase`·`edit_live_phrase`를 프로세스 안에서 호출합니다. Studio의 OMP 도구는 신뢰한 스킬 스크립트로 미리 본 뒤 1회 승인을 받아 저장하며, 문서 폴더에서 스킬이나 Python 코드를 자동으로 불러오지 않습니다. 스킬 안내문은 GUI 실행 코드가 아니며 CLI 편집이 공식 검토·승인 기록을 만들지도 않습니다.
+
+Studio는 소스 전용 OMP 확장을 사용합니다. 기존 Windows WPF의 확장과 `--hwpx-edit` 명령은 별도로 유지되므로 Studio를 사용하기 위해 Windows 패키지를 다시 빌드할 필요는 없습니다.
+
 ## 기본 OMP와 별도 SDK
 
 기본 WPF의 OMP는 앱 전용 HOME·로그인 프로필과 선택 폴더 cwd를 사용합니다. GUI와 터미널은 같은 세션입니다. 앱은 기본 OMP 도구·셸을 제한하거나 교체 시스템 프롬프트를 강제하지 않습니다. 기본 프롬프트에 작업 안내만 덧붙입니다. cwd·Markdown 안내·해시 검사는 OS sandbox가 아닙니다. 사용자 권한으로 프로젝트 밖 읽기·쓰기·셸 실행이 가능합니다.

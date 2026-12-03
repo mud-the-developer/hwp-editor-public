@@ -23,7 +23,8 @@ try {
   const selected = modules.filter((_, index) => shard === null || index % 2 === shard);
   console.log(`Python modules: ${selected.length}/${modules.length}; ${shard === null ? 'full gate' : `CI shard ${shard}/2; both shards required`}`);
   const checks = [
-    ...(primary ? [[process.execPath, ['--test', 'tests/test_lint.mjs', 'tests/test_omp_bridge.mjs', 'tests/test_omp_hwpx_edit.mjs']]] : []),
+    ...(primary ? [[process.execPath, ['--test', 'tests/test_lint.mjs', 'tests/test_omp_bridge.mjs',
+      'tests/test_omp_hwpx_edit.mjs', 'tests/test_paseo_bridge.mjs']]] : []),
     ...selected.map(name => [
       python, ['-X', 'utf8', '-m', 'unittest', 'discover', '-s', 'tests', '-p', name, '-q'], 300000,
     ]),

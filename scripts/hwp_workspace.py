@@ -3,7 +3,7 @@
 Inspired by Paperless-ngx/Paperdesk/Okular workflows; NO borrowed source/assets.
 Library presence != integrity/approval. No watcher, history DB, Native or cleanup.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -652,13 +652,10 @@ def _verify_snapshot(path, expected):
         raise ValueError("체크포인트 파일의 SHA-256 검증에 실패했습니다.")
 
 
-def _plain_body_run(section, path):
-    """Direct body text only; section/column setup carries no editable text."""
+def _plain_paragraph(paragraph):
+    """Section/column setup is allowed alongside ordinary text, not fields or other controls."""
     hp = review.HP
-    if len(path) != 3:
-        return False
-    paragraph = section[path[0]]
-    if paragraph.tag != hp + "p" or paragraph[path[1]].tag != hp + "run":
+    if paragraph is None or paragraph.tag != hp + "p":
         return False
     for child in paragraph:
         if child.tag == hp + "linesegarray":
@@ -675,9 +672,8 @@ def _plain_body_run(section, path):
     return True
 
 
-def _unique_body_edit(raw, find, replacement):
-    if find == replacement or not all(review.single_line_xml_text(s) for s in (find, replacement)):
-        raise ValueError("서로 다른 한 줄 문구를 입력하세요(최대 20,000자).")
+def _body_paragraphs(raw):
+    """Yield indexed text runs in spine order, including locked runs for ambiguity checks."""
     parts = review.archive(io.BytesIO(raw))
     sections = review.body_sections(parts)
     if "Contents/header.xml" not in parts:
@@ -696,7 +692,6 @@ def _unique_body_edit(raw, find, replacement):
                                        "{http://www.w3.org/2001/04/xmlenc#}"))
                for element in root.iter()):
             raise ValueError("서명 또는 암호화된 HWPX는 편집하지 않습니다.")
-    selected = None
     for part in sections:
         section = review.xml_root(parts[part])
         if section.tag != "{http://www.hancom.co.kr/hwpml/2011/section}sec":
@@ -724,64 +719,97 @@ def _unique_body_edit(raw, find, replacement):
                     paragraph = node
             protected = node in fields or paragraph is not None and paragraph.get("styleIDRef") in locked_styles
             paragraphs.setdefault(paragraph, []).append((anchor, "".join(node.itertext()), protected))
-        for runs in paragraphs.values():
-            offset = 0
+        for paragraph, runs in paragraphs.items():
+            yield part, section, paragraph, runs
+
+
+def _plain_target(section, paragraph, anchor, protected):
+    path = anchor["path"]
+    if (protected or not anchor["simple"] or len(path) != 3 or section[path[0]] is not paragraph
+            or paragraph[path[1]].tag != review.HP + "run"):
+        return False
+    lexical = review.TEXT.fullmatch(anchor["raw"])
+    return lexical is not None and b"<" not in (lexical.group("body") or b"")
+
+
+def _unique_body_edit(raw, find, replacement):
+    if find == replacement or not all(review.single_line_xml_text(s) for s in (find, replacement)):
+        raise ValueError("서로 다른 한 줄 문구를 입력하세요(최대 20,000자).")
+    selected = None
+    for _, section, paragraph, runs in _body_paragraphs(raw):
+        offset = 0
+        if find:
+            text = "".join(value for _, value, _ in runs)
+            hit = text.find(find)
+            if hit < 0:
+                continue
+            if selected is not None or text.find(find, hit + 1) >= 0:
+                raise ValueError("같은 문구가 여러 곳에 있습니다. 앞뒤를 포함한 고유 문구를 지정하세요.")
+        else:
+            hit = -1
+        for anchor, value, protected in runs:
+            path = anchor["path"]
             if find:
-                text = "".join(value for _, value, _ in runs)
-                hit = text.find(find)
-                if hit < 0:
+                start = offset
+                offset += len(value)
+                if not start <= hit < offset:
                     continue
-                if selected is not None or text.find(find, hit + 1) >= 0:
-                    raise ValueError("같은 문구가 여러 곳에 있습니다. 앞뒤를 포함한 고유 문구를 지정하세요.")
-            else:
-                hit = -1
-            for anchor, value, protected in runs:
-                path = anchor["path"]
-                if find:
-                    start = offset
-                    offset += len(value)
-                    if not start <= hit < offset:
-                        continue
-                    if hit + len(find) > offset:
-                        raise ValueError("여러 텍스트 요소에 걸친 문구는 편집하지 않습니다.")
-                elif value or not path or not 0 < path[0] < len(section) - 1:
-                    # Blank-form contract: first/last boundary paragraphs are
-                    # never implicit insertion points. No paragraph is created.
+                if hit + len(find) > offset:
+                    raise ValueError("여러 텍스트 요소에 걸친 문구는 편집하지 않습니다.")
+            elif value or not path or not 0 < path[0] < len(section) - 1:
+                # Never insert into the first/last boundary paragraph.
+                continue
+            if not _plain_target(section, paragraph, anchor, protected) or not _plain_paragraph(paragraph):
+                if not find:
                     continue
-                lexical = review.TEXT.fullmatch(anchor["raw"])
-                if (protected or not anchor["simple"] or not _plain_body_run(section, path)
-                        or lexical is None or b"<" in (lexical.group("body") or b"")):
-                    if not find:
-                        continue
-                    raise ValueError("표·개체·필드·복합 텍스트 내부는 일반 본문 편집 대상이 아닙니다.")
-                if selected is not None:
-                    raise ValueError("편집 가능한 빈 본문 위치가 여러 곳입니다.")
-                new = value.replace(find, replacement, 1) if find else replacement
-                if not review.single_line_xml_text(new):
-                    raise ValueError("편집 결과는 최대 20,000자의 한 줄 XML 본문이어야 합니다.")
-                selected = {"anchor_id": anchor["anchor_id"], "old_text": value, "new_text": new}
+                raise ValueError("표·개체·필드·복합 텍스트 내부는 일반 본문 편집 대상이 아닙니다.")
+            if selected is not None:
+                raise ValueError("편집 가능한 빈 본문 위치가 여러 곳입니다.")
+            new = value.replace(find, replacement, 1) if find else replacement
+            if not review.single_line_xml_text(new):
+                raise ValueError("편집 결과는 최대 20,000자의 한 줄 XML 본문이어야 합니다.")
+            selected = {"anchor_id": anchor["anchor_id"], "old_text": value, "new_text": new}
     if selected is None:
         raise ValueError("일치하는 문구 또는 편집 가능한 빈 본문 위치가 없습니다.")
     return [selected]
 
 
+class EditRefused(ValueError):
+    """The requested working file or output was not published by this edit."""
+
+
 @contextmanager
 def _edit_reservation(source):
-    # Serialize CLI compare/publish pairs without taking the WPF reader's
-    # history index hostage. Windows releases the reservation even on exit.
-    key = hashlib.sha256(os.path.normcase(source.name).encode("utf-8")).hexdigest()
-    reservation = source.parent / f".hwpx-edit-{key}.lock"
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_TEMPORARY", 0)
+    busy = "다른 편집 작업이 이 문서를 사용 중입니다. 작업이 끝나면 현재 파일을 다시 확인하세요."
+    if os.name == "nt":
+        key = hashlib.sha256(os.path.normcase(source.name).encode("utf-8")).hexdigest()
+        reservation = source.parent / f".hwpx-edit-{key}.lock"
+        try:
+            fd = os.open(reservation, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_TEMPORARY, 0o600)
+        except FileExistsError as error:
+            raise ValueError(busy) from error
+    else:
+        import fcntl
+
+        # Stable across document replacements and overlapping workspace roots. Never
+        # unlink a locked inode: two processes could otherwise lock different inodes.
+        directory = _ensure_directory(source.parent / ".hwpreview" / "locks" / source.name)
+        reservation = directory / "writer.lock"
+        # Some filesystems implement an exclusive flock as a write-range lock.
+        fd = os.open(reservation, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
-        fd = os.open(reservation, flags, 0o600)
-    except FileExistsError as error:
-        raise ValueError("다른 편집이 진행 중이어서 저장하지 않았습니다.") from error
-    try:
+        if os.name != "nt":
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or not os.path.samestat(info, reservation.lstat())):
+                raise ValueError("문서 잠금 경로는 연결되지 않은 일반 파일이어야 합니다.")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ValueError(busy) from error
         yield
     finally:
-        os.close(fd)
-        if os.name != "nt":
-            reservation.unlink()
+        os.close(fd)  # The OS releases the reservation even on process exit.
 
 
 def _edit_path(root, path, *, new=False):
@@ -804,15 +832,42 @@ def _zip_semantics(source, candidate):
             raise ValueError("원본 ZIP 구성·항목 속성을 그대로 보존할 수 없습니다.")
 
 
-def edit_live_phrase(workspace_root, source, find, replacement, *, output=None):
-    """One exact ordinary working-file edit; never open an authoring application."""
-    from hwp_setup import _locked_read
+def _read_edit_source(doc, expected_sha256):
+    raw, sha = _read_live_document(doc)
+    if expected_sha256 is not None and sha != expected_sha256:
+        raise ValueError("편집하려는 저장본이 바뀌었습니다. 현재 파일을 다시 확인하세요.")
+    return raw, sha
 
-    root = work_folder(workspace_root)
-    doc = _edit_path(root, source)
-    dest = doc if output is None else _edit_path(root, output, new=True)
-    captured = doc.stat()
-    raw, source_sha = _read_live_document(doc)
+
+def inspect_live_text(workspace_root, source, *, offset=0, limit=20, expected_sha256=None):
+    """Page through ordinary body text from one snapshot; never create history or output."""
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("offset은 0 이상, limit은 1~100이어야 합니다.")
+    doc = _edit_path(work_folder(workspace_root), source)
+    raw, sha = _read_edit_source(doc, expected_sha256)
+    rows = []
+    result = {"path": str(doc), "source_sha256": sha, "runs": rows, "next_offset": None}
+    index = chars = 0
+    for part, section, paragraph, runs in _body_paragraphs(raw):
+        if not _plain_paragraph(paragraph):
+            continue
+        for anchor, value, protected in runs:
+            path = anchor["path"]
+            if (not _plain_target(section, paragraph, anchor, protected) or not review.single_line_xml_text(value)
+                    or (not value and not 0 < path[0] < len(section) - 1)):
+                continue
+            if index >= offset:
+                if len(rows) == limit or chars + len(value) > 32000:
+                    result["next_offset"] = index
+                    return result
+                rows.append({"section": part, "text": value})
+                chars += len(value)
+            index += 1
+    return result
+
+
+def _compile_phrase(raw, find, replacement):
+    """Build one candidate in memory; both preview and publication use these gates."""
     edits = _unique_body_edit(raw, find, replacement)
     before = io.BytesIO(raw)
     candidate = io.BytesIO()
@@ -821,49 +876,81 @@ def edit_live_phrase(workspace_root, source, find, replacement, *, output=None):
     sha = validate_hwpx_bytes(blob)
     review.structural_gate(before, candidate, edits)
     _zip_semantics(before, candidate)
-    with _edit_reservation(doc):
-        with _staged_bytes(dest.parent, blob) as temp:
+    return blob, sha, edits[0]
+
+
+def preview_live_phrase(workspace_root, source, find, replacement, *, expected_sha256=None):
+    """Read one working copy; do not reserve, stage, back up or publish a file."""
+    doc = _edit_path(work_folder(workspace_root), source)
+    raw, source_sha = _read_edit_source(doc, expected_sha256)
+    _, sha, edit = _compile_phrase(raw, find, replacement)
+    return {"path": str(doc), "source_sha256": source_sha, "sha256": sha,
+            "before": edit["old_text"], "after": edit["new_text"]}
+
+
+def edit_live_phrase(workspace_root, source, find, replacement, *, output=None, expected_sha256=None,
+                     expected_result_sha256=None):
+    """Publish only a validated candidate; a supplied preview hash must match before any write."""
+    from hwp_setup import _locked_read
+
+    with ExitStack() as resources:
+        try:
+            root = work_folder(workspace_root)
+            doc = _edit_path(root, source)
+            dest = doc if output is None else _edit_path(root, output, new=True)
+            captured = doc.stat()
+            raw, source_sha = _read_edit_source(doc, expected_sha256)
+            blob, sha, _ = _compile_phrase(raw, find, replacement)
+            if expected_result_sha256 is not None and sha != expected_result_sha256:
+                raise ValueError("미리 본 변경 결과와 달라 저장하지 않았습니다. 변경 내용을 다시 확인하세요.")
+            resources.enter_context(_edit_reservation(doc))
+            temp = resources.enter_context(_staged_bytes(dest.parent, blob))
             _edit_path(root, dest, new=output is not None)
             _edit_path(root, doc)
-            # The write and the watcher must never race to publish separate
-            # post-edit indexes. Seed only pre-edit history before file publication.
-            with _locked_read(doc) as current:
-                current_info = os.fstat(current.fileno())
-                if (not os.path.samestat(captured, current_info)
-                        or captured.st_mtime_ns != current_info.st_mtime_ns
-                        or current_info.st_size != len(raw)
-                        or hashlib.file_digest(current, "sha256").hexdigest() != source_sha):
-                    raise ValueError("편집 중 원본이 바뀌어 저장하지 않았습니다.")
-                relative = doc.relative_to(root).as_posix()
-                history = _live_history_dir(root, relative)
-                index = _load_history_index(history, relative)
-                if index["original_sha256"]:
-                    _verify_snapshot(Path(index["original_path"]), index["original_sha256"])
-                _append_checkpoint(root, history, index, raw, source_sha,
-                                   reason="auto" if index["checkpoints"] else "initial")
-                _verify_snapshot(temp, sha)
-                if os.name != "nt":
-                    # POSIX has no Windows deny-write/delete sharing reservation.
-                    if projects._capture(doc, MAX_HWPX_BYTES) != raw:
-                        raise ValueError("저장 직전에 원본이 바뀌었습니다.")
-                if output is not None:
-                    _publish_fresh(temp, dest)
-            if output is None:
-                # Windows disallows replacement until the deny-write/delete
-                # handle closes. Do not reopen, truncate or retry on contention.
-                os.replace(temp, doc)
+            # Seed only pre-edit history while the source is pinned.
+            held = resources.enter_context(ExitStack())
+            current = held.enter_context(_locked_read(doc))
+            info = os.fstat(current.fileno())
+            if (not os.path.samestat(captured, info) or captured.st_mtime_ns != info.st_mtime_ns
+                    or info.st_size != len(raw) or hashlib.file_digest(current, "sha256").hexdigest() != source_sha):
+                raise ValueError("편집 중 원본이 바뀌어 저장하지 않았습니다.")
+            relative = doc.relative_to(root).as_posix()
+            history = _live_history_dir(root, relative)
+            index = _load_history_index(history, relative)
+            if index["original_sha256"]:
+                _verify_snapshot(Path(index["original_path"]), index["original_sha256"])
+            _append_checkpoint(root, history, index, raw, source_sha,
+                               reason="auto" if index["checkpoints"] else "initial")
+            _verify_snapshot(temp, sha)
+            if os.name != "nt":
+                if projects._capture(doc, MAX_HWPX_BYTES) != raw:
+                    raise ValueError("저장 직전에 원본이 바뀌었습니다.")
+            elif output is None:
+                held.close()  # Windows cannot replace a file with an open deny-delete handle.
+        except (ValueError, OSError) as error:
+            raise EditRefused(str(error)) from error
+
+        # Do not classify publication or later cleanup errors as proof of a refusal.
+        if output is None:
+            os.replace(temp, doc)
+        else:
+            try:
+                _publish_fresh(temp, dest)
+            except FileExistsError as error:
+                raise EditRefused("저장 경로에 파일이 먼저 만들어져 사본을 쓰지 않았습니다.") from error
     return {"path": str(dest), "sha256": sha, "source_sha256": source_sha}
 
 
 def open_live_document(workspace_root, path):
     """Capture an admitted HWP/HWPX working file and retain its original once."""
     root, doc = _live_path(workspace_root, path)
-    raw, sha256 = _read_live_document(doc)
-    relative = doc.relative_to(root).as_posix()
-    history_dir = _live_history_dir(root, relative)
-    index_data = _load_history_index(history_dir, relative)
-    reason = "auto" if index_data["checkpoints"] else "initial"
-    _, entry = _append_checkpoint(root, history_dir, index_data, raw, sha256, reason=reason)
+    with _edit_reservation(doc):
+        raw, sha256 = _read_live_document(doc)
+        relative = doc.relative_to(root).as_posix()
+        history_dir = _live_history_dir(root, relative)
+        index_data = _load_history_index(history_dir, relative)
+        reason = "auto" if index_data["checkpoints"] else "initial"
+        _, entry = _append_checkpoint(root, history_dir, index_data, raw, sha256, reason=reason)
     return {
         "path": str(doc),
         "relative_path": relative,
@@ -879,11 +966,12 @@ def record_live_checkpoint(workspace_root, path, *, reason="auto"):
     if reason not in ("initial", "auto", "manual", "pre-restore", "restore"):
         raise ValueError("지원하지 않는 체크포인트 사유입니다.")
     root, doc = _live_path(workspace_root, path)
-    raw, sha256 = _read_live_document(doc)
-    relative = doc.relative_to(root).as_posix()
-    history_dir = _live_history_dir(root, relative)
-    index_data = _load_history_index(history_dir, relative)
-    recorded, entry = _append_checkpoint(root, history_dir, index_data, raw, sha256, reason=reason)
+    with _edit_reservation(doc):
+        raw, sha256 = _read_live_document(doc)
+        relative = doc.relative_to(root).as_posix()
+        history_dir = _live_history_dir(root, relative)
+        index_data = _load_history_index(history_dir, relative)
+        recorded, entry = _append_checkpoint(root, history_dir, index_data, raw, sha256, reason=reason)
     return {
         "recorded": recorded,
         "sha256": sha256,
@@ -934,36 +1022,65 @@ def read_live_checkpoint(workspace_root, path, checkpoint_id):
     }
 
 
-def restore_live_checkpoint(workspace_root, path, checkpoint_id):
+def _same_live_version(captured, current):
+    return (os.path.samestat(captured, current)
+            and captured.st_size == current.st_size
+            and captured.st_mtime_ns == current.st_mtime_ns
+            and captured.st_ctime_ns == current.st_ctime_ns
+            and stat.S_ISREG(current.st_mode)
+            and current.st_nlink == 1
+            and not getattr(current, "st_file_attributes", 0) & 0x400)
+
+
+def restore_live_checkpoint(workspace_root, path, checkpoint_id, *, expected_sha256=None):
     """Restore a verified checkpoint or original into the active workspace .hwpx atomically."""
     root, doc = _require_editable_live_path(workspace_root, path, new=False)
-    resolved = read_live_checkpoint(root, doc, checkpoint_id)
-    target_path = Path(resolved["file_path"])
-    target_bytes, target_sha = _read_live_document(target_path)
-    if target_sha != resolved["sha256"]:
-        raise ValueError("복원 대상 체크포인트 해시가 일치하지 않습니다.")
+    changed = "복원 중 작업 파일이 바뀌어 복원하지 않았습니다."
+    from hwp_setup import _locked_read
 
-    relative = doc.relative_to(root).as_posix()
-    history_dir = _live_history_dir(root, relative)
-    index_data = _load_history_index(history_dir, relative)
-    current_raw, current_sha = _read_live_document(doc)
-    if current_sha != target_sha:
-        _append_checkpoint(root, history_dir, index_data, current_raw, current_sha, reason="pre-restore")
+    with _edit_reservation(doc):
+        resolved = read_live_checkpoint(root, doc, checkpoint_id)
+        target_bytes, target_sha = _read_live_document(Path(resolved["file_path"]))
+        if target_sha != resolved["sha256"] or (expected_sha256 is not None and target_sha != expected_sha256):
+            raise ValueError("복원 대상 체크포인트 해시가 일치하지 않습니다.")
 
-    temp = doc.parent / f".{doc.name}.{secrets.token_hex(6)}.restore.tmp"
-    try:
-        with temp.open("xb") as stream:
-            stream.write(target_bytes)
-            stream.flush()
-        os.replace(temp, doc)
-    finally:
-        if os.path.lexists(temp):
-            try:
-                temp.unlink()
-            except OSError:
-                pass
+        relative = doc.relative_to(root).as_posix()
+        history_dir = _live_history_dir(root, relative)
+        index_data = _load_history_index(history_dir, relative)
+        with _staged_bytes(doc.parent, target_bytes) as temp:
+            _verify_snapshot(temp, target_sha)
+            captured = doc.lstat()
+            current_raw, current_sha = _read_live_document(doc)
+            if len(current_raw) != captured.st_size or not _same_live_version(captured, doc.lstat()):
+                raise ValueError(changed)
+            if current_sha != target_sha:
+                _append_checkpoint(root, history_dir, index_data, current_raw, current_sha, reason="pre-restore")
 
-    _, entry = _append_checkpoint(root, history_dir, index_data, target_bytes, target_sha, reason="restore")
+            _require_editable_live_path(root, doc)
+            with ExitStack() as held:
+                current = held.enter_context(_locked_read(doc))
+                opened = os.fstat(current.fileno())
+                # Windows CPython can return birth time for lstat().st_ctime and
+                # change time for fstat().st_ctime. Compare versions within each API.
+                if not os.path.samestat(captured, opened) or not _same_live_version(captured, doc.lstat()):
+                    raise ValueError(changed)
+                view = memoryview(current_raw)
+                for offset in range(0, len(view), 1024 * 1024):
+                    block = view[offset:offset + 1024 * 1024]
+                    if current.read(len(block)) != block:
+                        raise ValueError(changed)
+                if not _same_live_version(opened, os.fstat(current.fileno())):
+                    raise ValueError(changed)
+                if os.name == "nt":
+                    # Windows cannot replace the destination until the deny-delete handle closes.
+                    held.close()
+                # POSIX has no compare-and-replace: pin the checked inode and
+                # check the name again immediately before the atomic rename.
+                if not _same_live_version(captured, doc.lstat()):
+                    raise ValueError(changed)
+                os.replace(temp, doc)
+
+        _, entry = _append_checkpoint(root, history_dir, index_data, target_bytes, target_sha, reason="restore")
     return {
         "path": str(doc),
         "relative_path": relative,
@@ -994,7 +1111,7 @@ def open_in_hancom(workspace_root, path):
     return {"opened": True, "path": str(doc)}
 
 
-def export_live_document(workspace_root, source_path, destination_path, *, checkpoint_id=""):
+def export_live_document(workspace_root, source_path, destination_path, *, checkpoint_id="", expected_sha256=None):
     """Export verified active or checkpoint HWPX bytes to a new non-protected .hwpx file."""
     root, doc = _require_editable_live_path(workspace_root, source_path, new=False)
     dest = projects._unlinked(Path(destination_path))
@@ -1011,6 +1128,8 @@ def export_live_document(workspace_root, source_path, destination_path, *, check
         raw, sha256 = _read_live_document(Path(resolved["file_path"]))
     else:
         raw, sha256 = _read_live_document(doc)
+    if expected_sha256 is not None and sha256 != expected_sha256:
+        raise ValueError("내보낼 저장본이 바뀌었습니다. 현재 파일을 다시 확인하세요.")
     with dest.open("xb") as stream:
         stream.write(raw)
     return {"path": str(dest), "sha256": sha256, "size": len(raw)}

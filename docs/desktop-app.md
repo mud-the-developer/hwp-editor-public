@@ -1,4 +1,49 @@
-# Windows 앱 설치·제거와 개발
+# 공통 GUI와 Windows 설치 키트
+
+## 공통 GUI
+
+소스의 기본 화면은 **HWP Studio**입니다. Python이 이 PC의 `127.0.0.1`에서만 UI를 제공하고 기본 브라우저에서 엽니다. 미리보기와 직접 편집은 문서를 업로드하지 않습니다. 로컬 WASM 뷰어와 문서·대화 제어 화면은 서로 다른 출처를 사용합니다. Windows 설치 키트의 WPF·한글 COM 도구는 별도입니다.
+
+**Linux·macOS:** Python 3.11 이상이 필요합니다. 새 복제본에서 다음을 한 번 실행한 뒤에는 마지막 명령만 사용하세요.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install --only-binary=:all: -r requirements.txt
+./start-desktop.command
+```
+
+**Windows:** 저장소의 `start-desktop.cmd`를 실행하세요. 이 명령은 `setup-source.cmd`로 기존 Python 환경을 확인하거나 준비한 뒤 공통 GUI를 엽니다. 배포 ZIP을 설치한 경우 시작 메뉴의 앱은 이전 Windows 버전입니다.
+
+처음에 폴더를 지정하려면 `--workspace "폴더 경로"`를 붙이세요. 브라우저가 없는 터미널에서는 `--no-browser`로 같은 PC에서 열 일회용 링크를 표시합니다. 링크를 공유하지 마세요. 작업이 끝나면 대화 연결을 해제하고 실행 터미널에서 `Ctrl+C`로 서버를 종료하세요.
+
+HWPX를 선택하고 **본문 바꾸기**에서 찾을 문구와 바꿀 문구를 입력하세요. 먼저 변경 전후를 확인하고, 저장을 선택해야 작업 파일이 바뀝니다. 이때 [hwpx-edit 스킬](../.agents/skills/hwpx-edit/SKILL.md)의 보조 스크립트와 같은 Python 함수가 원본·결과 해시를 검사합니다. 다른 앱에서 먼저 저장했으면 미리보기를 다시 확인하세요. 과거 저장본을 보는 것과 복원하는 것은 별도 동작입니다. 무서명·비보호 HWP5는 읽기 전용이며, 설치 글꼴에 따라 쪽 모양이 다를 수 있습니다.
+
+Linux·macOS에서 편집을 마친 뒤 `.hwpreview`에 빈 잠금 파일이 남는 것은 정상입니다. 파일의 존재 여부가 아니라 운영체제가 잠금을 관리하므로 파일을 지울 필요가 없습니다. 네트워크 공유 폴더의 잠금 동작은 서버와 마운트 설정에 따라 달라집니다. 중요한 문서는 로컬 사본에서 편집하세요.
+
+대화에만 Node.js, [Paseo CLI 0.18.2](https://www.npmjs.com/package/@getpaseo/cli/v/0.18.2), [OMP 19.2.1](https://www.npmjs.com/package/@oh-my-pi/pi-coding-agent/v/19.2.1)이 필요합니다. 문서 폴더에서 **연결 → 모델 선택 → 보내기** 순서로 시작하세요. Paseo는 실제 OMP 응답·도구 상태·권한 요청을 전달합니다. 쓰기·실행 권한은 자동 승인하지 않습니다. OMP는 OS 계정 권한으로 동작하며 셸은 작업 폴더에 격리되지 않습니다. 모델 요금은 선택한 계정과 모델에 따릅니다.
+
+문단을 두 번 클릭하면 쪽·문단 번호와 인용문이 현재 폴더의 초안에 들어갑니다. 전송 후에는 질문·인용문과 OMP가 읽은 내용이 선택한 모델 제공자에게 전달될 수 있습니다. `hwpx_edit` 요청에서는 **편집 내용 확인**으로 대상 파일과 찾을 문구·바꿀 문구를 먼저 읽으세요. **이 변경 한 번 적용**을 선택해야 편집합니다. 거부하면 파일은 바뀌지 않습니다.
+
+초안은 작업 폴더별로 현재 탭의 메모리에만 남으므로 탭을 닫으면 사라집니다. 연결을 끊으면 화면의 대화도 비워집니다. 다만 OMP·Paseo가 만든 실행 기록은 시스템 임시 폴더의 해당 `hwp-gui-*` 디렉터리에 남을 수 있습니다.
+
+개인 Paseo 데몬에 연결하거나 기존 대화·인증 파일을 복사하지 않습니다. 처음 **연결**하면 앱 전용 OMP 홈 `.hwpreview-gui-omp`를 사용자 홈 아래 준비합니다. Paseo가 없다면 Node 환경에서 `npm install -g @getpaseo/cli@0.18.2`로 설치하세요. 터미널에서 `paseo --version`과 `omp --version`을 확인할 수 있어야 합니다. Finder에서 실행할 때 도구를 찾지 못하면 두 명령이 작동하는 터미널에서 `./start-desktop.command`를 실행하세요.
+
+모델 로그인이 필요하면 앱 연결을 해제하고 다음 명령으로 **앱 전용 프로필**을 연 뒤 OMP에서 `/login`을 실행하세요. 인증은 OMP에서 직접 처리합니다. OMP를 종료하고 화면에서 다시 연결하세요.
+
+```sh
+# Linux · macOS
+omp_home="$HOME/.hwpreview-gui-omp"
+(cd "$omp_home" && HOME="$omp_home" omp --profile hwp-report --allow-home --no-skills --no-prewalk --no-title --no-extensions)
+```
+
+```bat
+:: Windows: 새 명령 프롬프트(cmd.exe)에서 실행하고 로그인 후 이 창을 닫으세요.
+set "USERPROFILE=%USERPROFILE%\.hwpreview-gui-omp"
+set "HOME=%USERPROFILE%"
+set "LOCALAPPDATA=%USERPROFILE%\Local"
+set "APPDATA=%USERPROFILE%\Roaming"
+cd /d "%USERPROFILE%" && omp --profile hwp-report --allow-home --no-skills --no-prewalk --no-title --no-extensions
+```
 
 ## 이 키트로 설치하기
 
@@ -53,7 +98,7 @@ Windows 앱의 64비트 여부와 한글의 비트수는 별개입니다. 현재
 - 기존 `.venv`는 필요한 버전·실제 모듈을 읽어 확인한 뒤 그대로 재사용합니다. 부족한 패키지·다른 버전·불완전한 환경·연결 경로는 자동 업그레이드·삭제·재생성 없이 중단합니다. 실패한 새 환경도 진단을 위해 남깁니다.
 - Python 본체·전역 PATH·개인 설정·보고서 작업 폴더는 바꾸지 않습니다. EXE 배포본은 Python을 포함하므로 이 `.venv` 준비가 필요 없습니다.
 
-`start-desktop.cmd`는 가상환경 준비 뒤 소스 WPF 화면도 준비합니다. 등록된 UI가 없으면 새 `build/` 하위 작업 폴더를 만들고, 기존 SDK 10.0.401을 확인해 사용하거나 공식 SDK ZIP(300,608,304바이트)의 고정 SHA512를 검증해 `build/source-tools/`에만 풉니다. 기존 오프라인 빌더로 현재 소스의 UI를 빌드한 뒤 정확한 파일·소스 해시를 확인하고 최초 등록합니다. `build/`를 다른 PC에서 복사해 올 필요가 없으며 전역 SDK·PATH·앱의 Desktop Runtime 선택을 바꾸지 않습니다. SDK 원문 고지와 받은 ZIP은 보존합니다.
+기존 Windows 네이티브 UI를 개발할 때는 가상환경 준비 뒤 `.\.venv\Scripts\python.exe -I -B -X utf8 scripts\start_source.py`를 실행하세요. 등록된 UI가 없으면 새 `build/` 하위 작업 폴더를 만들고, 기존 SDK 10.0.401을 확인해 사용하거나 공식 SDK ZIP(300,608,304바이트)의 고정 SHA512를 검증해 `build/source-tools/`에만 풉니다. 기존 오프라인 빌더로 현재 소스의 UI를 빌드한 뒤 정확한 파일·소스 해시를 확인하고 최초 등록합니다. 이 경로는 공통 GUI에 필요하지 않습니다.
 
 정상 등록은 SDK 다운로드·재빌드 없이 재사용합니다. 이전 준비가 진행 중이거나 실패 기록이 남은 경우, 등록·파일·소스가 맞지 않는 경우에는 기록을 지우거나 재시도하지 않습니다. UI 준비가 성공해야 기존 앱 실행 단계로 넘어갑니다. 설치본 EXE는 내장 UI를 사용하므로 이 소스 빌드 절차가 필요 없습니다.
 
@@ -67,9 +112,31 @@ Windows 앱의 64비트 여부와 한글의 비트수는 별개입니다. 현재
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\build_native.py --output build\native-local\native-ui --register-source
-.\start-desktop.cmd
+.\.venv\Scripts\python.exe -I -B -X utf8 scripts\start_source.py
 ```
 
 빌더 자체는 오프라인 NuGet 설정과 선택된 SDK만 사용하며 앱 런타임을 번들하지 않습니다. 자동 최초 준비는 누락된 소스 UI에만 적용합니다. 등록 UI와 현재 소스 해시가 다르면 실행을 막고 자동 재빌드·cache 수리하지 않습니다. 원본 SDK·렌더러·아이콘 입력의 해시가 다를 때도 npm/NuGet hook이나 다른 실행기로 복구하지 않습니다.
 
 EXE 제작은 별도 [제작 안내](exe-personal.md), 사용 화면은 [사용법](user-guide.md), 권리·외부 의존성은 [라이선스](licensing.md)를 따릅니다.
+
+## Arch Linux에서 HWPX 편집 검사
+
+한글이나 그래픽 세션 없이 HWPX 본문 편집 CLI와 OMP 편집 도구의 호출 방식을 검사할 수 있습니다. 새 복제본의 루트에서 Python 3.14와 Node.js/npm으로 개발 환경을 한 번 준비하세요.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: -r requirements-dev.txt
+npm ci --ignore-scripts --no-fund --no-audit
+```
+
+편집 코드를 바꾼 뒤 같은 루트에서 실행하세요.
+
+```sh
+npm run lint
+.venv/bin/python -X utf8 -m unittest discover -s tests -p 'test_hwpx_edit_cli.py' -v
+node --test tests/test_omp_hwpx_edit.mjs
+```
+
+Python 검사는 임시 폴더에서 한글 문구가 든 합성 HWPX를 실제 CLI로 편집하고, 본문 변경·원본 백업·나머지 ZIP 항목 보존을 확인합니다. Node 검사는 OMP가 인수를 전달하고 편집 실패를 보고하는지 확인하며 모델을 호출하지 않습니다.
+
+이 검사는 Windows의 `npm run check`를 대체하지 않습니다. Windows 파일 공유 잠금, WPF/WebView2 화면, 한글 COM 자동화와 EXE 설치·실행은 Windows에서 검증하세요.

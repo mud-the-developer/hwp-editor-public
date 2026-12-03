@@ -6,7 +6,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-".venv\Scripts\python.exe" -I -B -X utf8 "scripts\start_source.py"
+".venv\Scripts\python.exe" -I -B -X utf8 "scripts\hwp_gui.py" %*
 if errorlevel 1 (
     pause
     exit /b 1
