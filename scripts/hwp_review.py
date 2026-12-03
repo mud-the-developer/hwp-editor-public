@@ -257,11 +257,19 @@ def xml_root(raw: bytes) -> ET.Element:
     return ET.fromstring(raw)
 
 
+def signature_or_encryption_part(name: str) -> bool:
+    lower = name.casefold()
+    if "encrypt" in lower:
+        return True
+    # A displayed seal is an ordinary image, not a package signature.
+    return "signat" in lower and not re.fullmatch(r"bindata/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|webp|svg|wmf|emf)", lower)
+
+
 def body_sections(parts: dict[str, bytes]) -> list[str]:
     """Admit an unsigned HWPX with an unambiguous, complete body spine."""
     if parts.get("mimetype") != b"application/hwp+zip":
         raise ValueError("HWPX 자료의 패키지 형식을 확인하세요.")
-    if any("signat" in name.lower() or "encrypt" in name.lower() for name in parts):
+    if any(signature_or_encryption_part(name) for name in parts):
         raise ValueError("서명 또는 암호화된 HWPX 자료는 지원하지 않습니다.")
     package = xml_root(parts["Contents/content.hpf"])
     opf = "{http://www.idpf.org/2007/opf/}"

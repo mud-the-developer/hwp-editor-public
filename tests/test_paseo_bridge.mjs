@@ -355,7 +355,7 @@ test('a session grant next to OMP’s one-call Approve does not disable or broad
 
 test('the native exact edit select shows the two paths and both complete texts, and only applies once', async () => {
   const f = await running();
-  const target = { file: '문서.hwpx', output: '저장/사본.hwpx', find: '기존 문구'.repeat(300), replace: '' };
+  const target = { file: '문서.hwp', output: '저장/사본.hwpx', find: '기존 문구'.repeat(300), replace: '' };
   f.events.ask(hwpxRequest('exact-edit', target));
   const [card] = (await f.request('state')).permissions;
   assert.equal(card.title, confirmTitle);
@@ -368,17 +368,17 @@ test('the native exact edit select shows the two paths and both complete texts, 
   await f.mutate('permission', { requestId: card.id, choice: 'q0:approve' });
   assert.deepEqual(f.calls.at(-1)[3], { behavior: 'allow', updatedInput: { answers: { Response: confirmLabels[0] } } });
   const replacement = '"새" 문구';
-  f.events.ask(hwpxRequest('exact-deny', { ...target, output: target.file, find: '', replace: replacement }));
+  f.events.ask(hwpxRequest('exact-deny', { ...target, find: '', replace: replacement }));
   const [denial] = (await f.request('state')).permissions;
   assert.equal(denial.detail,
-    `원본 파일: "${target.file}"\n저장 경로: "${target.file}"\n변경 전: "" (빈 문자열)\n변경 후: ${JSON.stringify(replacement)}`);
+    `원본 파일: "${target.file}"\n저장 경로: "${target.output}"\n변경 전: "" (빈 문자열)\n변경 후: ${JSON.stringify(replacement)}`);
   await f.mutate('permission', { requestId: denial.id, choice: 'q0:deny' });
   assert.deepEqual(f.calls.at(-1)[3], { behavior: 'allow', updatedInput: { answers: { Response: confirmLabels[1] } } });
 });
 
 test('invalid exact edit targets never fall through to a generic form or expose partial data', async () => {
   const f = await running();
-  const target = { file: 'doc.hwpx', output: 'doc.hwpx', find: privateText, replace: '새 문구' };
+  const target = { file: 'doc.hwpx', output: 'copy.hwpx', find: privateText, replace: '새 문구' };
   const wrongSelect = hwpxRequest('wrong-select', target);
   wrongSelect.input.questions[0].options.push({ label: 'Always Approve' });
   const mismatched = hwpxRequest('mismatched', target);
@@ -389,6 +389,8 @@ test('invalid exact edit targets never fall through to a generic form or expose 
     hwpxRequest('truncated', JSON.stringify(target).slice(0, -2)),
     hwpxRequest('duplicate', `{"file":null,${JSON.stringify(target).slice(1)}`),
     hwpxRequest('no-effective-path', { ...target, output: '' }),
+    hwpxRequest('overwrite-original', { ...target, output: target.file }),
+    hwpxRequest('binary-output', { ...target, output: 'copy.hwp' }),
     hwpxRequest('oversize', { ...target, find: privateText + '가'.repeat(2000) }),
     hwpxRequest('oversize-title', { ...target, find: privateText + '가'.repeat(1800), replace: '나'.repeat(1800) }),
     hwpxRequest('hidden', { ...target, file: 'doc\u202e.hwpx' }),

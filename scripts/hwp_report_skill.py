@@ -4,6 +4,7 @@ from fractions import Fraction
 import os
 import re
 
+from hwp_copy_source import prepare_copy
 import hwp_object_captions as caps
 import hwp_report_control as control
 import hwp_report_figure as figure
@@ -50,9 +51,10 @@ def _path(root, name):
 def _source(root, name):
     p = _path(root, name)
     suffix = p.suffix.lower()
-    if suffix not in {'.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.log', '.rst', '.yaml', '.yml', '.pdf', '.hwpx'}:
+    hangul = suffix in {'.hwp', '.hwpx'}
+    if not hangul and suffix not in {'.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.log', '.rst', '.yaml', '.yml', '.pdf'}:
         raise ValueError(f'{p.name}: 지원하지 않는 자료 형식입니다. 읽을 수 있는 출처 표시 발췌를 제공하세요.')
-    raw = project._capture(p, ws.MAX_HWPX_BYTES if suffix in {'.pdf', '.hwpx'} else 65536)
+    raw = project._capture(p, ws.MAX_HWPX_BYTES if hangul or suffix == '.pdf' else 65536)
     if suffix == '.pdf':
         with review.fitz.open(stream=raw, filetype='pdf') as doc:
             if doc.needs_pass or not 0 < len(doc) <= 120:
@@ -67,11 +69,10 @@ def _source(root, name):
                     raise ValueError('PDF 발췌가 64 KiB를 넘습니다. 필요한 쪽을 지정한 발췌를 제공하세요.')
                 rows.append({'locator': f'p{i+1}', 'text': text})
     else:
-        if suffix == '.hwpx':
-            ws.validate_hwpx_bytes(raw)
-        extracted, _ = control._material_text(raw, suffix)
+        material = prepare_copy(p, raw, root)[0] if hangul else raw
+        extracted, _ = control._material_text(material, '.hwpx' if hangul else suffix)
         text = extracted.decode('utf-8')
-        if suffix == '.hwpx':
+        if hangul:
             text = text.removeprefix(control._HWPX_TEXT_NOTE)
         rows = [{'locator': f'L{i}', 'text': s} for i, s in enumerate(text.splitlines(), 1) if s.strip()]
     if not rows or len(rows) > MAX_LOCATIONS:
@@ -125,9 +126,9 @@ def _inventory(raw):
 
 def intake(workspace, template, sources):
     root = ws.work_folder(workspace)
-    p = ws._edit_path(root, template)
+    p = ws._edit_path(root, template, copy_source=True)
     raw = project._capture(p, ws.MAX_HWPX_BYTES)
-    original = ws.validate_hwpx_bytes(raw)
+    working, signed = prepare_copy(p, raw, root)
     if not 1 <= len(sources) <= MAX_SOURCES:
         raise ValueError('보고서에 사용할 자료를 1~16개 명시하세요.')
     docs = []
@@ -140,8 +141,10 @@ def intake(workspace, template, sources):
         if total > 262144:
             raise ValueError('선택한 자료가 총 256 KiB를 넘습니다. 더 작은 발췌를 지정하세요.')
         docs.append(evidence)
-    return raw, {'template': p.relative_to(root).as_posix(), 'source_sha256': original,
-                 'sections': _inventory(raw), 'sources': docs}
+    return working, {'template': p.relative_to(root).as_posix(), 'source_sha256': review.digest(raw),
+                     'copy': {'source_format': 'hwp5' if p.suffix.lower() == '.hwp' else 'hwpx',
+                              'source_signature_detected': signed, 'output_format': 'hwpx', 'output_signed': False},
+                     'sections': _inventory(working), 'sources': docs}
 
 
 def _tokens(text, left, right):
@@ -312,7 +315,7 @@ def preview(workspace, template, sources, proposal):
                 c['figure'] = dict(sec['figure'])
                 break
     return candidate, {'source_sha256':context['source_sha256'], 'sha256':ws.validate_hwpx_bytes(candidate),
-                       'sources':pins, 'changes':list(reversed(changes)), 'status':'unapproved_review_draft'}
+                       'copy':context['copy'], 'sources':pins, 'changes':list(reversed(changes)), 'status':'unapproved_review_draft'}
 
 
 def save(workspace, template, sources, proposal, output, source_sha, result_sha):
@@ -320,7 +323,7 @@ def save(workspace, template, sources, proposal, output, source_sha, result_sha)
     with ExitStack() as held:
         try:
             root = ws.work_folder(workspace)
-            src = ws._edit_path(root, template)
+            src = ws._edit_path(root, template, copy_source=True)
             dest = ws._edit_path(root, output, new=True)
             candidate, receipt = preview(root, template, sources, proposal)
             if (source_sha, result_sha) != (receipt['source_sha256'], receipt['sha256']):
@@ -329,7 +332,7 @@ def save(workspace, template, sources, proposal, output, source_sha, result_sha)
             stage = held.enter_context(ws._staged_bytes(dest.parent, candidate))
             ws._edit_path(root, output, new=True)
             ws._verify_snapshot(stage, result_sha)
-            if review.digest(project._capture(ws._edit_path(root, template), ws.MAX_HWPX_BYTES)) != source_sha:
+            if review.digest(project._capture(ws._edit_path(root, template, copy_source=True), ws.MAX_HWPX_BYTES)) != source_sha:
                 raise ValueError('저장 직전 양식이 바뀌었습니다.')
             for name, expected in receipt['sources'].items():
                 if review.digest(project._capture(_path(root, name), ws.MAX_HWPX_BYTES)) != expected:
