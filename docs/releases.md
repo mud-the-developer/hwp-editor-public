@@ -15,7 +15,7 @@ $homeDir = "$env:LOCALAPPDATA\HWPReviewDelivery"
   --upstream 'D:\release-inputs\verified-sources' --wrappers 'D:\release-inputs\prepared-gen_py\3.14'
 ```
 
-`--upstream`은 `packaging/upstream-source-index.json`의 21개 원본만 들어 있는 읽기 전용 자료 폴더입니다. `--wrappers`는 준비된 한글 COM wrapper 3개를 읽어 복사할 로컬 위치입니다. 둘 다 Git에 넣지 않습니다. 등록은 기존 경로를 덮어쓰지 않고 현재 사용자의 시작프로그램에 **HWPReview Public Delivery** 바로가기 하나를 추가합니다. 자격 증명을 저장하거나 공용 저장소용 self-hosted runner를 등록하지 않습니다.
+`--upstream`은 `packaging/upstream-source-index.json`의 22개 원본만 들어 있는 읽기 전용 자료 폴더입니다. 기존 21개 구성에는 `defusedxml-0.7.1.tar.gz`를 추가하고, 빌드용 가상환경도 `requirements.txt`에 맞춰 갱신한 뒤 새 후보를 빌드하세요. `--wrappers`는 준비된 한글 COM wrapper 3개를 읽어 복사할 로컬 위치입니다. 둘 다 Git에 넣지 않습니다. 등록은 기존 경로를 덮어쓰지 않고 현재 사용자의 시작프로그램에 **HWPReview Public Delivery** 바로가기 하나를 추가합니다. 자격 증명을 저장하거나 공용 저장소용 self-hosted runner를 등록하지 않습니다.
 
 1. 로그인 중이면 3분 간격으로 성공한 `main` 푸시를 확인합니다. 로그인하지 않은 동안의 푸시도 다음 로그인에 확인합니다. 원격에서만 병합한 커밋은 운영용 로컬 `main`에서 검토·반영해야 진행합니다. 운영 PC의 작업 파일은 자동으로 pull·checkout하지 않습니다.
 2. 각 커밋을 새 폴더에서 빌드하고 공개용 ZIP을 먼저 정제합니다. **배포할 바로 그 ZIP**을 새 사용자 설치 경로에 설치해 WPF 화면, 합성 문서, 앱 전용 OMP, 정상 종료를 확인합니다. 기존 설치·바로가기·사용자 `.bun`은 바꾸지 않습니다. 필수 프로그램이 빠지면 설치 창을 누르지 않고 멈춥니다.
@@ -94,7 +94,7 @@ $homeDir = "$env:LOCALAPPDATA\HWPReviewDelivery"
 
 실패한 출력은 불완전한 미게시 자료로 보존합니다. 자동 롤백·덮어쓰기는 하지 않습니다. 필요한 upstream 소스는 원래 고지를 유지해 설치기의 닫힌 `installer/` 폴더 밖에 별도 제공합니다.
 
-`scripts/hwp_release_sources.py --candidate <checked-release> --upstream <고정 자료 폴더> --output <새 폴더> --commit <정확한 커밋 SHA>`는 상류 입력 21개를 검증하고 앱 입력 ZIP·배포할 상류 자료 20개·체크섬을 준비합니다. 전체 WebView2 NuGet은 로컬 검증용이며 pywin32 소스는 AutoDuck·SWIG 도구 실행 파일을 빼고 출처를 표시합니다. 공개용 정제·Git 바이트 대조·게시 허가는 별도입니다. 원시 후보나 이 도구의 출력 폴더 전체를 그대로 업로드하지 않습니다.
+`scripts/hwp_release_sources.py --candidate <checked-release> --upstream <고정 자료 폴더> --output <새 폴더> --commit <정확한 커밋 SHA>`는 상류 입력 22개를 검증하고 앱 입력 ZIP·배포할 상류 자료 21개·체크섬을 준비합니다. 전체 WebView2 NuGet은 로컬 검증용이며 pywin32 소스는 AutoDuck·SWIG 도구 실행 파일을 빼고 출처를 표시합니다. 공개용 정제·Git 바이트 대조·게시 허가는 별도입니다. 원시 후보나 이 도구의 출력 폴더 전체를 그대로 업로드하지 않습니다.
 
 공개 root `BUILD.json`에는 설치 소비자에게 필요한 최소 binding만 남깁니다.
 

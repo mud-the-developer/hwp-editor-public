@@ -939,7 +939,7 @@ def workflow_checks(desktop, review, workspace):
     )
     if (
         saved["submission_approved"] is not False
-        or workflow.evidence_bytes(path, manifest, sha) != b"SYNTHETIC EVIDENCE ONLY"
+        or workflow.evidence_download(path, manifest, sha) != (b"SYNTHETIC EVIDENCE ONLY", sha)
     ):
         raise RuntimeError("Frozen local workflow altered authority/bytes")
     if workflow.read(path, manifest)["data"]["notes"][memo["id"]][
@@ -949,7 +949,7 @@ def workflow_checks(desktop, review, workspace):
     raw = (path / workflow.FILE).read_bytes()
     (path / "review-evidence" / (sha + ".bin")).write_bytes(b"CHANGED")
     try:
-        workflow.evidence_bytes(path, manifest, sha)
+        workflow.evidence_download(path, manifest, sha)
     except ValueError:
         pass
     else:

@@ -17,6 +17,7 @@ PyMuPDF/MuPDF의 AGPL 경로와 Artifex 상업 라이선스 경로를 구분합�
 | 범위 | 조건과 확인 사항 |
 |---|---|
 | olefile 0.47 | BSD 조건과 기초 PIL 허락문을 포함한 전체 LICENSE를 보존합니다. |
+| defusedxml 0.7.1 | Python Software Foundation 라이선스 2판 원문을 `defusedxml-LICENSE.txt`로 보존하고 대응 소스에 원본 소스 압축 파일을 포함합니다. |
 | PyMuPDF 1.26.7 / MuPDF 1.26.12 | 정확한 소스·수정·빌드 자료와 MuPDF thirdparty/font의 파일별 조건을 확인합니다. sdist 하나로 전체 대응 소스를 가정하지 않습니다. |
 | pywin32 311 | `win32/license.txt`와 `win32com/License.txt` 모두 보존합니다. 전달할 소스 ZIP에는 사전 빌드된 AutoDuck·SWIG 도구를 넣지 않고 원본 출처·해시·제외 목록을 표시합니다. |
 | Python 3.14.8 / Tcl·Tk 9.0.4 및 실제 내장 라이브러리 | Python/Tcl/Tk 원문 외 Expat·OpenSSL·LibTomMath·zlib·zlib-ng·XZ/liblzma의 해당 고지를 실제 frozen 구성과 결합합니다. 공개 키트에는 Visual C++ 런타임 DLL이나 설치기를 포함하지 않습니다. |

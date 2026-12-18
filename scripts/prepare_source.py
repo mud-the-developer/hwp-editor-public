@@ -55,7 +55,12 @@ for name, expected in json.loads(sys.argv[2]).items():
         raise SystemExit("가상환경에 필요한 패키지가 없습니다: " + name)
     if actual != expected:
         raise SystemExit("가상환경 패키지 버전이 다릅니다: " + name + " " + actual + " != " + expected)
-    module = {"olefile": "olefile", "pymupdf": "pymupdf", "pywin32": "win32api"}.get(name)
+    module = {
+        "olefile": "olefile",
+        "defusedxml": "defusedxml.ElementTree",
+        "pymupdf": "pymupdf",
+        "pywin32": "win32api",
+    }.get(name)
     if module:
         importlib.import_module(module)
 '''

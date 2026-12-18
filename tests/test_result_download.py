@@ -68,7 +68,8 @@ class ResultDownloadTests(unittest.TestCase):
     def test_exact_hwp_and_reopened_pdf_metadata_bytes_and_hashes_are_read_only(self):
         _, version = r.review_version(self.w, self.m, self.run_id)
         for kind, name in r.DOWNLOAD_FILES.items():
-            data, sha = r.result_download(self.w, self.run_id, kind)
+            data, sha, filename = r.result_download(self.w, self.run_id, kind)
+            self.assertEqual(filename, f"검토용-{self.run_id}.{kind}")
             self.assertEqual(data, (self.run_dir / name).read_bytes())
             self.assertEqual(sha, r.digest(data))
             self.assertEqual(
@@ -260,11 +261,17 @@ class ResultDownloadTests(unittest.TestCase):
                 )
             )
             self.assertIn(self.run_id, headers["Content-Disposition"])
-            with patch.object(r, "result_download", return_value=(blob, r.digest(blob) + "\r\n")):
-                status, headers, _ = get(route, {"X-Review-Token": token})
-                self.assertEqual(status, 400)
-                self.assertNotIn("Content-Disposition", headers)
-                self.assertNotIn("X-Artifact-Sha256", headers)
+            filename = f"검토용-{self.run_id}.pdf"
+            for invalid in (
+                (blob, r.digest(blob) + "\r\n", filename),
+                (blob, r.digest(blob), filename + "\r\n"),
+            ):
+                with patch.object(r, "result_download", return_value=invalid):
+                    status, headers, _ = get(route, {"X-Review-Token": token})
+                    self.assertEqual(status, 400)
+                    self.assertNotIn("Content-Disposition", headers)
+                    self.assertNotIn("X-Artifact-Sha256", headers)
+                    self.assertNotIn("ETag", headers)
             for suffix in ("plan.json", "../source", "hwp%00"):
                 self.assertEqual(
                     get(f"/result/{self.run_id}/{suffix}", {"X-Review-Token": token})[

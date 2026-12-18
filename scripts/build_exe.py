@@ -129,6 +129,7 @@ EXPECTED = {
     "pyinstaller-hooks-contrib": "2026.8",
     "PyMuPDF": "1.26.7",
     "olefile": "0.47",
+    "defusedxml": "0.7.1",
     "pywin32": "311",
 }
 # Standard Visual C++/MFC/UCRT filenames, debug and localized variants, and

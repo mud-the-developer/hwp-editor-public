@@ -157,7 +157,7 @@ Windows Presentation Foundation (WPF) 한 창의 왼쪽 HWP·HWPX 라이브 미�
 - 같은 릴리스의 HWPReview-source-<버전>.zip은 정확한 allowlist 입력 snapshot입니다.
   SOURCE-MANIFEST.json과 동봉 체크섬의 hash를 검증하세요.
   Git 공개 태그/저장소 전체/Native proof로 간주하지 않습니다.
-- 공개 HWPReview-corresponding-source-<version>.zip에는 같은 앱 입력 ZIP, 상류 자료 20개와 출처 인덱스가 있습니다. 필요한 WebView2 SDK는 앱 ZIP에 포함되며 전체 NuGet은 출처 검증에만 사용합니다. pywin32의 AutoDuck·SWIG 사전 빌드 실행기는 전달하지 않습니다.
+- 공개 HWPReview-corresponding-source-<version>.zip에는 같은 앱 입력 ZIP, 상류 자료 21개와 출처 인덱스가 있습니다. 필요한 WebView2 SDK는 앱 ZIP에 포함되며 전체 NuGet은 출처 검증에만 사용합니다. pywin32의 AutoDuck·SWIG 사전 빌드 실행기는 전달하지 않습니다.
   curated 자료는 원본 전체 저장소/전체 시험 실행 보장이 아니며, 빌드 입력·원문·checksum과 제외 목록을 따로 표시합니다. 정확한 npm WASM/wheel 재현을 실행했다고 보지 않습니다.
   source/notices/검증 manifest의 파일 목록과 SHA256을 확인하고, 이 자료가 빠진 EXE 전용 복사본이나 과거 ZIP을 완전한 배포 세트로 전달하지 마세요.
   추가 대응 소스는 설치 ZIP을 푼 닫힌 폴더 밖에 별도 보관하세요. 임의 파일/폴더를 설치 원본에 추가하면

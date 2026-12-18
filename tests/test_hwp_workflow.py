@@ -1,9 +1,11 @@
 """Synthetic local workflow/evidence records, never real HWP/approval/submission."""
 import base64
 import binascii
+import http.client
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -31,14 +33,37 @@ class WorkflowTests(unittest.TestCase):
     def test_evidence_snapshot_dedup_fixed_path_hash_and_no_html_execution(self):
         payload={'name':'source.txt','data_base64':base64.b64encode(b'<script>DATA ONLY</script>').decode()}
         result=w.evidence(self.p,self.m,payload,'"absent"');sha=r.digest(b'<script>DATA ONLY</script>')
-        self.assertEqual(w.evidence_bytes(self.p,self.m,sha),b'<script>DATA ONLY</script>')
+        self.assertEqual(w.evidence_download(self.p,self.m,sha),(b'<script>DATA ONLY</script>',sha))
         self.assertEqual(result['data']['evidence'][sha]['bytes'],len(b'<script>DATA ONLY</script>'))
         w.note(self.p,self.m,{'comment_id':self.comment['id'],'comment_sha256':r.plan_hash(self.comment),'status':'in_progress','evidence_sha256':[sha]},'"'+result['revision']+'"');self.preserved()
+
+    def test_evidence_headers_identify_verified_content_not_the_uploaded_name(self):
+        content = b"SYNTHETIC EVIDENCE"
+        sha = r.digest(content)
+        w.evidence(self.p, self.m, {
+            "name": "private-name.txt", "data_base64": base64.b64encode(content).decode(),
+        }, '"absent"')
+        with r.create_review_server(self.p) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                conn.request("GET", f"/evidence/{sha}", headers={"X-Review-Token": server.review_token})
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), content)
+                self.assertEqual(response.getheader("X-Artifact-Sha256"), sha)
+                self.assertEqual(response.getheader("Content-Disposition"), f'attachment; filename="evidence-{sha}.bin"')
+            finally:
+                conn.close()
+                server.shutdown()
+                thread.join(5)
+        self.preserved()
 
     def test_changed_evidence_blocks_without_resealing(self):
         result=w.evidence(self.p,self.m,{'name':'x.txt','data_base64':base64.b64encode(b'FIRST').decode()},'"absent"');sha=next(iter(result['data']['evidence']))
         before=(self.p/w.FILE).read_bytes();(self.p/'review-evidence'/(sha+'.bin')).write_bytes(b'OTHER')
-        with self.assertRaises(ValueError):w.evidence_bytes(self.p,self.m,sha)
+        with self.assertRaises(ValueError):w.evidence_download(self.p,self.m,sha)
         self.assertEqual((self.p/w.FILE).read_bytes(),before);self.preserved()
 
     def test_unknown_comment_old_hash_authority_and_unknown_attachment_are_denied(self):

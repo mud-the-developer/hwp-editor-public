@@ -119,15 +119,16 @@ def evidence(workspace, manifest, payload, revision):
     return commit(workspace, saved['data'], revision)
 
 
-def evidence_bytes(workspace, manifest, sha):
+def evidence_download(workspace, manifest, sha) -> tuple[bytes, str]:
     import hwp_review as r
     if not isinstance(sha, str) or not re.fullmatch(r'[a-f0-9]{64}', sha):raise ValueError("Invalid evidence id")
     record = read(workspace, manifest)['data']['evidence'].get(sha)
     if not isinstance(record, dict) or type(record.get('bytes')) is not int or not 0 < record['bytes'] <= MAX_EVIDENCE:
         raise ValueError("Evidence is not bound")
     with path(workspace / 'review-evidence', sha + '.bin').open('rb') as stream:blob = stream.read(MAX_EVIDENCE + 1)
-    if len(blob) != record['bytes'] or r.digest(blob) != sha:raise ValueError("Evidence changed; download blocked")
-    return blob
+    if len(blob) != record['bytes'] or (actual_sha := r.digest(blob)) != sha:
+        raise ValueError("Evidence changed; download blocked")
+    return blob, actual_sha
 
 
 def visual_review(workspace, manifest, payload, revision):

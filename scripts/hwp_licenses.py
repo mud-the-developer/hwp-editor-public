@@ -21,6 +21,7 @@ from hwp_native_payload import (
 PACKAGE_NOTICES = (
     ("PyMuPDF", "runtime", (("COPYING", "PyMuPDF-LICENSE.txt"),)),
     ("olefile", "runtime", (("LICENSE.txt", "olefile-LICENSE.txt"),)),
+    ("defusedxml", "runtime", (("LICENSE", "defusedxml-LICENSE.txt"),)),
     ("PyInstaller", "build-tool/bootloader", (("COPYING.txt", "PyInstaller-LICENSE.txt"),)),
     (
         "pyinstaller-hooks-contrib",
@@ -306,6 +307,7 @@ def write_licenses(source_root, directory, pinned_notices, *, app_version):
         "PyMuPDF/MuPDF use the AGPL option. Exact upstream source requirements are in third-party-sources.json.\n"
         "Keep full upstream thirdparty/font terms; this notice collection does not replace them.\n"
         "olefile includes its BSD and PIL terms; pywin32 notices retain their file-specific conditions.\n"
+        "defusedxml is included under the Python Software Foundation License version 2.\n"
         "Python/Tcl/Tk original notices and PyInstaller COPYING/bootloader exception are included.\n"
         "Supplemental Expat/OpenSSL/LibTomMath/zlib/zlib-ng/liblzma originals and the rhwp upstream third-party notice are included; original notice collection alone does not bind every current frozen binary or close all WASM transitive notice obligations.\n"
         "Additional installed build-tool notices are labeled in THIRD-PARTY-LICENSES.json.\n"

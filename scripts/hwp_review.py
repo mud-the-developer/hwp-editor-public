@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
+from defusedxml import ElementTree as SafeET
+from defusedxml.common import DefusedXmlException
 import fitz
 import olefile
 
@@ -252,16 +254,13 @@ def archive(path: Path | BinaryIO) -> dict[str, bytes]:
         return {i.filename: z.read(i) for i in entries}
 
 
-class _DocumentTree(ET.TreeBuilder):
-    def doctype(self, name, pubid, system):
-        # Called before the internal subset, after XML encoding detection.
-        raise ValueError("DTD/entity declarations are not supported")
-
-
 def xml_root(raw: bytes) -> ET.Element:
-    parser = ET.XMLParser(target=_DocumentTree())
-    parser.feed(raw)
-    return parser.close()
+    try:
+        return SafeET.fromstring(
+            raw, forbid_dtd=True, forbid_entities=True, forbid_external=True
+        )
+    except DefusedXmlException as exc:
+        raise ValueError("DTD/entity declarations are not supported") from exc
 
 
 def signature_or_encryption_part(name: str) -> bool:
@@ -1699,7 +1698,7 @@ def _review_directory(directory: Path, manifest: dict) -> tuple[Path, dict]:
     }
 
 
-def result_download(workspace: Path, run_id: str, kind: str) -> tuple[bytes, str]:
+def result_download(workspace: Path, run_id: str, kind: str) -> tuple[bytes, str, str]:
     """Snapshot ONLY an integrity-bound passed result. No export, repair or consent."""
     if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
         raise ValueError("Invalid result id")
@@ -1720,7 +1719,7 @@ def result_download(workspace: Path, run_id: str, kind: str) -> tuple[bytes, str
     if (
         not 0 < len(blob) <= DOWNLOAD_LIMIT
         or len(blob) != info["bytes"]
-        or digest(blob) != info["sha256"]
+        or (actual_sha := digest(blob)) != info["sha256"]
     ):
         raise ValueError(
             "결과 파일이 바뀌었습니다. 내려받기 전에 상태를 확인하세요. 자동 복구하지 않습니다."
@@ -1730,7 +1729,7 @@ def result_download(workspace: Path, run_id: str, kind: str) -> tuple[bytes, str
     _, current = review_version(workspace, verify_baseline(workspace), run_id)
     if current["downloads"].get(kind) != info:
         raise ValueError("Result metadata changed during download")
-    return blob, info["sha256"]
+    return blob, actual_sha, f"검토용-{directory.name}{path.suffix}"
 
 
 def _recent_runs(workspace: Path):
@@ -2657,9 +2656,8 @@ def create_review_server(
                     import importlib
 
                     workflow = importlib.import_module("hwp_workflow")
-                    sha = route.rsplit("/", 1)[1]
-                    blob = workflow.evidence_bytes(
-                        workspace, verify_baseline(workspace), sha
+                    blob, sha = workflow.evidence_download(
+                        workspace, verify_baseline(workspace), route.rsplit("/", 1)[1]
                     )
                     self.reply(
                         200,
@@ -2767,7 +2765,7 @@ def create_review_server(
                         )
                         return
                     _, _, run_id, kind = route.split("/")
-                    blob, sha = result_download(workspace, run_id, kind)
+                    blob, sha, filename = result_download(workspace, run_id, kind)
                     self.reply(
                         200,
                         blob,
@@ -2775,7 +2773,7 @@ def create_review_server(
                         if kind == "pdf"
                         else "application/octet-stream",
                         artifact_sha256=sha,
-                        result_name=f"검토용-{run_id}.{kind}",
+                        result_name=filename,
                     )
                 elif route == "/api/search":
                     query = params.get("q", [""])[0]

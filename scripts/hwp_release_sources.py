@@ -149,8 +149,8 @@ def _pins(index):
     records = index.get("artifacts")
     if (set(index) != {"contract", "scope", "artifacts"}
             or index["contract"] != "hwp-upstream-source-index-v1"
-            or not isinstance(records, list) or len(records) != 21):
-        _fail("고정된 상류 자료 인덱스에 정확히 21개 항목이 필요합니다.")
+            or not isinstance(records, list) or len(records) != 22):
+        _fail("고정된 상류 자료 인덱스에 정확히 22개 항목이 필요합니다.")
     pins = {}
     required = {"component", "filename", "bytes", "sha256", "origin_url", "license_scope"}
     optional = {"version", "commit", "integrity"}
@@ -241,7 +241,7 @@ def _materials(app, corresponding):
     return f"""HWPReview 대응 소스 자료
 
 {app}: 이 후보의 정확한 앱 빌드 입력과 SHA-256 목록입니다.
-{corresponding}: 같은 앱 ZIP, 배포하는 상류 자료 20개 및 출처·고정값 인덱스를 담습니다.
+{corresponding}: 같은 앱 ZIP, 배포하는 상류 자료 21개 및 출처·고정값 인덱스를 담습니다.
 전체 WebView2 SDK NuGet은 출처 검증에만 사용합니다. 사용하지 않는 도구에는 별도 약관의
 Microsoft VC 런타임 DLL이 들어 있어 동봉하지 않습니다. 필요한 BSD SDK DLL 3개와 원문
 고지는 앱 ZIP에 있습니다. pywin32 소스 ZIP은 원본 바이트에서 AutoDuck·SWIG의 사전 빌드
@@ -569,7 +569,7 @@ def stage_public_assets(candidate, distribution, upstream, output, *, commit, ki
 def main(argv=None):
     parser = argparse.ArgumentParser(description="검사된 후보와 고정 대응 소스를 새 로컬 폴더에 준비합니다.")
     parser.add_argument("--candidate", type=Path, required=True, help="정확한 checked-release 폴더")
-    parser.add_argument("--upstream", type=Path, required=True, help="상류 자료 21개만 포함한 폴더")
+    parser.add_argument("--upstream", type=Path, required=True, help="상류 자료 22개만 포함한 폴더")
     parser.add_argument("--output", type=Path, required=True, help="존재하지 않는 출력 폴더")
     parser.add_argument("--commit", required=True, help="이미 검토한 전체 커밋 해시(출처 기록용)")
     parser.add_argument("--distribution", type=Path)
