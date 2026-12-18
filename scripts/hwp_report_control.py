@@ -17,6 +17,7 @@ import hwp_agents
 import hwp_pi_chat
 import hwp_report_project as projects
 import hwp_report_writer as writer
+import hwp_review as review
 
 
 _TEXT_SUFFIXES = frozenset((
@@ -136,7 +137,7 @@ def _closed(payload, keys):
 
 class ReportControl:
     def __init__(self, root):
-        self.root = Path(root).resolve(strict=True)
+        self.root = review.unlinked_path(Path(root)).resolve(strict=True)
         info = projects.inspect(self.root)
         if not info.document_first or not info.gate_passed:
             raise ValueError("문서 중심 보고서 작업을 확인할 수 없습니다: " + "; ".join(info.issues))
@@ -539,23 +540,26 @@ class ReportControl:
                 payload["section_index"], payload["paragraph_index"],
             )
 
-    def candidate(self, identifier, expected_sha256=None):
+    def download(self, identifier, expected_sha256=None):
         with self.guard:
-            artifact = projects.candidate(self.root, identifier)
+            artifact, blob = projects.candidate_snapshot(self.root, identifier)
             if expected_sha256 is not None and artifact["sha256"] != expected_sha256:
                 raise ValueError("수정본이 달라졌습니다. 현재 파일을 다시 확인하세요.")
             path = Path(artifact["path"])
-            if path.suffix.lower() != ".hwpx" or not path.is_relative_to(self.root):
+            if path.name != "draft.hwpx" or path.parent.parent != self.root / "versions":
                 raise ValueError("이 작업의 검증된 HWPX만 열 수 있습니다.")
-            return artifact
+            return artifact, blob
 
-    def _review_copy(self, artifact, *, create=False):
+    def candidate(self, identifier, expected_sha256=None):
+        artifact, _ = self.download(identifier, expected_sha256)
+        return artifact
+
+    def _review_copy(self, artifact, *, snapshot=None):
         """Hand off an editable copy; canonical version bytes remain immutable."""
-        directory = self.root / "review-copies" / artifact["version_id"]
-        path, manifest = directory / "review.hwpx", directory / "review-copy.json"
-        for entry in (path, manifest, *path.parents):
-            if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()):
-                raise ValueError("검토용 사본에 연결 경로를 사용할 수 없습니다.")
+        version = projects.version_directory(self.root, artifact["version_id"])
+        directory = self.root / "review-copies" / version.name
+        path = review.unlinked_path(directory / "review.hwpx")
+        manifest = review.unlinked_path(directory / "review-copy.json")
         expected = {
             "contract": "hwp-report-review-copy-v1",
             "version_id": artifact["version_id"],
@@ -563,25 +567,21 @@ class ReportControl:
         }
         if manifest.exists():
             if (
-                not manifest.is_file() or manifest.stat().st_nlink != 1
-                or manifest.stat().st_size > 4096
-                or json.loads(manifest.read_text(encoding="utf-8")) != expected
-                or not path.is_file() or path.stat().st_nlink != 1
-                or path.stat().st_size > 64 * 1024 * 1024
+                review.regular_artifact(manifest).st_size > 4096
+                or review.read_json(manifest) != expected
+                or review.regular_artifact(path).st_size > 64 * 1024 * 1024
             ):
                 raise ValueError("기존 검토용 사본의 기록을 확인하세요. 덮어쓰거나 복구하지 않습니다.")
             return path
         if path.exists():
             raise ValueError("완료되지 않은 검토용 사본을 보존합니다. 자동으로 다시 복사하지 않습니다.")
-        if not create:
+        if snapshot is None:
             return None
         directory.mkdir(parents=True, exist_ok=True)
-        copied = hashlib.sha256()
-        with Path(artifact["path"]).open("rb") as source, path.open("xb") as target:
-            for block in iter(lambda: source.read(1024 * 1024), b""):
-                copied.update(block)
-                target.write(block)
-        if copied.hexdigest() != artifact["sha256"]:
+        review.unlinked_path(directory)
+        with path.open("xb") as target:
+            target.write(snapshot)
+        if _file_hash(path) != artifact["sha256"]:
             raise ValueError("검토용 사본 준비 중 기준 파일이 바뀌었습니다. 사본과 기록을 보존합니다.")
         with manifest.open("x", encoding="utf-8") as stream:
             json.dump(expected, stream, ensure_ascii=False, sort_keys=True)
@@ -590,10 +590,10 @@ class ReportControl:
     def open(self, payload):
         _closed(payload, ("version_id", "sha256"))
         with self.guard:
-            artifact = self.candidate(payload["version_id"], payload["sha256"])
+            artifact, snapshot = self.download(payload["version_id"], payload["sha256"])
             if os.name != "nt":
                 raise ValueError("HWPX 직접 열기는 Windows 연결 프로그램을 사용합니다. 파일 내려받기를 이용하세요.")
-            editable = self._review_copy(artifact, create=True)
+            editable = self._review_copy(artifact, snapshot=snapshot)
             os.startfile(str(editable))
             return {"open_requested": True, "version_id": payload["version_id"], "editable_review_copy": True}
 

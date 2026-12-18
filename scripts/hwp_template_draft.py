@@ -916,7 +916,7 @@ def prepare(profile_path, workspace):
 
 
 def state(workspace):
-    workspace = Path(workspace)
+    workspace = review.unlinked_path(Path(workspace))
     manifest = review.read_json(workspace / "template-manifest.json")
     plan = review.read_json(workspace / "template-plan.json")
     if (
@@ -949,7 +949,10 @@ def state(workspace):
         _, report = compose(source, payload, job)
         if review.plan_hash(report) != review.plan_hash(job["preview"]):
             raise ValueError("Proposal content or import policy changed")
-    permission_revision = review.file_revision(workspace / "draft-permission.json")
+    permission = review.unlinked_path(workspace / "draft-permission.json")
+    if permission.exists():
+        review.regular_artifact(permission)
+    permission_revision = review.file_revision(permission)
     revision = review.plan_hash({"manifest": manifest, "plan": plan})
     return {
         "manifest": manifest,
@@ -1060,28 +1063,29 @@ def image_review(workspace, expected_plan, job_index):
 
 def artifact_bytes(workspace, current, index, item):
     """Read only an exact, pinned result; shared by the UI and offline harness."""
-    workspace = Path(workspace).resolve(strict=True)
     if type(index) is not int or not 0 <= index < len(current["plan"]["jobs"]):
         raise ValueError("Invalid artifact index")
     relative = item["file"]
-    if not re.fullmatch(
-        rf"attempts/\d{{8}}T\d{{6}}-[a-f0-9]{{8}}/document-{index + 1}-template-review\.hwpx",
+    match = re.fullmatch(
+        r"attempts/([0-9]{8}T[0-9]{6}-[a-f0-9]{8})/(document-[1-9][0-9]*-template-review\.hwpx)",
         relative,
-    ):
+    ) if isinstance(relative, str) else None
+    filename = f"document-{index + 1}-template-review.hwpx"
+    if not match or match[2] != filename:
         raise ValueError("Invalid artifact path")
-    path = workspace / relative
-    if path.is_symlink() or path.resolve().parent.parent != workspace / "attempts":
-        raise ValueError("Artifact escaped the owned attempt")
+    directory = review.owned_directory(Path(workspace) / "attempts", match[1], review.RUN_ID)
+    path = directory / filename
+    review.regular_artifact(path)
     blob = path.read_bytes()
     expected = current["plan"]["jobs"][index]["preview"]["candidate_sha256"]
-    if review.digest(blob) != item["sha256"] or review.digest(blob) != expected:
+    if item["sha256"] != expected or review.digest(blob) != expected:
         raise ValueError("Review artifact changed")
     return blob
 
 
 def result_state(workspace, current):
     """Observe all outputs without approving, creating, retrying or clearing locks."""
-    workspace = Path(workspace).resolve(strict=True)
+    workspace = review.unlinked_path(Path(workspace)).resolve(strict=True)
     path = workspace / "template-result.json"
     result = {
         "artifacts": [],
@@ -1114,13 +1118,21 @@ def result_state(workspace, current):
                     raise ValueError("완료 후 UI 초안 권한 바이트가 변경되었습니다.")
             elif authority["kind"] != "bound-report-task":
                 raise ValueError("알 수 없는 초안 생성 권한입니다.")
+            run_id = record.get("run_id")
+            if not isinstance(run_id, str) or not review.RUN_ID.fullmatch(run_id):
+                raise ValueError("Invalid template attempt identity")
             artifacts, accepted_indices = [], []
             for index, item in enumerate(record["artifacts"]):
+                if (not isinstance(item, dict)
+                        or item.get("file") != f"attempts/{run_id}/document-{index + 1}-template-review.hwpx"):
+                    raise ValueError("Invalid template attempt artifact")
                 artifact_bytes(workspace, current, index, item)
                 acceptance_path, expected_acceptance = _artifact_acceptance_data(workspace, current, index, item)
                 accepted = False
-                if acceptance_path.exists() or acceptance_path.is_symlink():
-                    if acceptance_path.is_symlink() or review.read_json(acceptance_path) != expected_acceptance:
+                review.unlinked_path(acceptance_path)
+                if acceptance_path.exists():
+                    review.regular_artifact(acceptance_path)
+                    if review.read_json(acceptance_path) != expected_acceptance:
                         raise ValueError("현재 수정본과 다른 정확한 파일 선택 기록입니다.")
                     accepted = True
                     accepted_indices.append(index)
@@ -1259,9 +1271,8 @@ def draft_permission_record(workspace, expected_revision):
 def candidate_permission(workspace, current):
     import hwp_report_runtime as runtime
 
-    path = Path(workspace) / "draft-permission.json"
-    if path.is_symlink():
-        raise ValueError("UI 초안 권한은 실제 파일이어야 합니다.")
+    path = review.unlinked_path(Path(workspace) / "draft-permission.json")
+    review.regular_artifact(path)
     record = review.read_json(path)
     expected = {
         "contract": "hwp-template-draft-permission-v1",
@@ -1313,7 +1324,8 @@ def artifact_acceptance_record(workspace, index, expected_sha256):
 
 
 def _artifact_acceptance_data(workspace, current, index, item):
-    return workspace / ("artifact-" + str(index + 1) + "-acceptance.json"), {
+    filename = ("artifact-1-acceptance.json", "artifact-2-acceptance.json")[index]
+    return workspace / filename, {
         "contract": "hwp-template-artifact-acceptance-v1",
         "accepted_via": "local-review-ui", "authority": "use_exact_artifact_only",
         "plan_sha256": current["plan_sha256"], "file": item["file"],

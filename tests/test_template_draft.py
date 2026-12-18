@@ -180,6 +180,31 @@ class TemplateDraftTests(unittest.TestCase):
     def prepare(self):
         return d.prepare(self.profile, self.workspace)
 
+    def test_artifact_identity_requires_exact_job_filename_and_real_attempt(self):
+        run = "20261013T000000-a1b2c3d4"
+        directory = self.workspace / "attempts" / run
+        directory.mkdir(parents=True)
+        blob = b"synthetic exact bytes"
+        sha = r.digest(blob)
+        current = {"plan": {"jobs": [{"preview": {"candidate_sha256": sha}}]}}
+        for number in ("1", "2", "01"):
+            path = directory / f"document-{number}-template-review.hwpx"
+            path.write_bytes(blob)
+            item = {"sha256": sha, "file": path.relative_to(self.workspace).as_posix()}
+            if number == "1":
+                self.assertEqual(d.artifact_bytes(self.workspace, current, 0, item), blob)
+            else:
+                with self.assertRaises(ValueError):
+                    d.artifact_bytes(self.workspace, current, 0, item)
+        alias = directory.with_name("20261013T000000-12345678")
+        try:
+            alias.symlink_to(directory, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest("Symlink creation unavailable: " + str(exc))
+        item = {"sha256": sha, "file": f"attempts/{alias.name}/document-1-template-review.hwpx"}
+        with self.assertRaises(ValueError):
+            d.artifact_bytes(self.workspace, current, 0, item)
+
     def image_case(
         self, *, same=False, geometry=False, duplicate=False, unsupported=False
     ):

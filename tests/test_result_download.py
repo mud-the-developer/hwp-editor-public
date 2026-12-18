@@ -122,6 +122,34 @@ class ResultDownloadTests(unittest.TestCase):
                 r.result_download(self.w, run_id, kind)
         self.assert_preserved()
 
+    def test_run_tree_link_inside_workspace_cannot_redirect_verified_download(self):
+        runs = self.run_dir.parent
+        retained = self.w / "retained"
+        runs.rename(retained)
+        try:
+            runs.symlink_to(retained, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest("Symlink creation unavailable: " + str(exc))
+        with self.assertRaises(ValueError):
+            r.result_download(self.w, self.run_id, "pdf")
+        self.assertEqual(r.file_hash(retained / self.run_id / "candidate.pdf"),
+                         self.before[str(self.run_dir.relative_to(self.w) / "candidate.pdf")])
+
+    def test_legacy_comparison_cannot_follow_a_same_directory_pdf_alias(self):
+        (self.run_dir / r.RESULT_FILE).unlink()
+        legacy = dict(self.report)
+        legacy.pop("result_binding_policy")
+        r.write_json(self.run_dir / "verification.json", legacy)
+        pdf = self.run_dir / "candidate.pdf"
+        pdf.unlink()
+        try:
+            pdf.symlink_to("candidate-buffer.pdf")
+        except OSError as exc:
+            self.skipTest("Symlink creation unavailable: " + str(exc))
+        with self.assertRaises(ValueError):
+            r.review_version(self.w, self.m, self.run_id)
+        self.assertEqual(r.review_versions(self.w, self.m), [])
+
     def test_changed_original_and_baseline_block_snapshot(self):
         for name in ("synthetic-source.hwp", "baseline.hwpx", "baseline.pdf"):
             path = self.w / name
@@ -232,6 +260,11 @@ class ResultDownloadTests(unittest.TestCase):
                 )
             )
             self.assertIn(self.run_id, headers["Content-Disposition"])
+            with patch.object(r, "result_download", return_value=(blob, r.digest(blob) + "\r\n")):
+                status, headers, _ = get(route, {"X-Review-Token": token})
+                self.assertEqual(status, 400)
+                self.assertNotIn("Content-Disposition", headers)
+                self.assertNotIn("X-Artifact-Sha256", headers)
             for suffix in ("plan.json", "../source", "hwp%00"):
                 self.assertEqual(
                     get(f"/result/{self.run_id}/{suffix}", {"X-Review-Token": token})[

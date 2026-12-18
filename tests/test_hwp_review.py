@@ -245,8 +245,13 @@ class Tests(unittest.TestCase):
             z.writestr("../escape.xml", b"x")
         with self.assertRaisesRegex(ValueError, "Unsafe"):
             r.archive(path)
-        with self.assertRaisesRegex(ValueError, "DTD"):
-            r.xml_root(b'<!DOCTYPE x [<!ENTITY y "bad">]><x>&y;</x>')
+        for encoding in ("utf-8", "utf-16", "utf-16-be", "utf-16-le"):
+            with self.subTest(encoding=encoding):
+                with self.assertRaisesRegex(ValueError, "DTD"):
+                    r.xml_root('<!DOCTYPE x [<!ENTITY y "bad">]><x>&y;</x>'.encode(encoding))
+                with self.assertRaisesRegex(ValueError, "DTD"):
+                    r.xml_root('<!DOCTYPE x SYSTEM "unused"><x/>'.encode(encoding))
+                self.assertEqual(r.xml_root("<x>자료 &amp; 문서</x>".encode(encoding)).text, "자료 & 문서")
 
     def pdf(self, name, changed=False, outside=False, extra_page=False, wide=False):
         path = self.path / name

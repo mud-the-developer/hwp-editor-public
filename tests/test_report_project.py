@@ -413,6 +413,35 @@ class DocumentFirstCoreTests(unittest.TestCase):
                 operation()
         self.assertEqual(before, self.saved())
 
+    def test_retained_identifiers_never_select_linked_directories(self):
+        version_id, request_id = "v-" + "1" * 32, "r-" + "2" * 32
+        outside = self.root / "unowned"
+        outside.mkdir()
+        try:
+            for tree, identifier in (("versions", version_id), ("tasks", request_id)):
+                (self.project / tree / identifier).symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest("Symlink creation unavailable: " + str(exc))
+        for identifier in (version_id, "../" + version_id, version_id.upper()):
+            with self.assertRaises(ValueError):
+                projects.candidate(self.project, identifier)
+        with self.assertRaises(ValueError):
+            projects.request_preview(self.project, request_id)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_version_metadata_must_bind_the_selected_task_before_draft_read(self):
+        identifier = "v-" + "a" * 32
+        directory = self.project / "versions" / identifier
+        directory.mkdir()
+        version = dict.fromkeys(("previous_version", "sha256", "selection_ids",
+                                 "original_bounds", "target_range", "summary", "grant_sha256",
+                                 "proposal_sha256", "run_binding", "created_at"))
+        version.update(contract="hwp-report-version-v1", kind="generated",
+                       version_id=identifier, request_id="r-" + "b" * 32)
+        review.write_json(directory / "version.json", version)
+        with self.assertRaisesRegex(ValueError, "초안 요청"):
+            projects.candidate(self.project, identifier)
+
     def test_no_grant_and_old_approval_do_not_authorize_generation(self):
         preview = self.preview()
         task = self.project / "tasks" / preview["request"]["request_id"]

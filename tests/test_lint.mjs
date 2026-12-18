@@ -40,6 +40,17 @@ test('all executable inline blocks are covered; JSON document data is not execut
   assert.throws(() => browserScript('<script type="module">export {};</script>'), /Unsupported/);
 });
 
+test('only complete script names and real attributes delimit inline code', () => {
+  const html = '<script-note>ignored</script-note>\n<ScRiPt data-type="application/json" title="a > b">run("</script-note>");</SCRIPT \n>';
+  const source = browserScript(html);
+  assert(!source.includes('ignored'));
+  assert.equal(source.indexOf('run('), html.indexOf('run('));
+  assert(source.includes('run("</script-note>");'));
+  assert.throws(() => browserScript('<script>x()</script><script>y()'), /closing tag/);
+  assert.throws(() => browserScript('<script data-src="x" SRC>ignored</script>'), /explicit local/);
+  assert.throws(() => browserScript('<script data-type="text/javascript" type=module></script>'), /Unsupported/);
+});
+
 test('browser globals are recognized but missing names and unreachable code are blocked', async () => {
   assert.deepEqual(await viewerRules('document.querySelector("p").textContent="safe";'), []);
   assert((await viewerRules('unknownReviewName();')).includes('no-undef'));

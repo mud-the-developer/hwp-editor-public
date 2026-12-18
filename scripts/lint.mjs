@@ -10,22 +10,43 @@ export const python = join(root, '.venv', process.platform === 'win32' ? 'Script
 
 export function browserScript(html) {
   // Keep original HTML line/column offsets; never execute extracted document code.
-  let masked = html.replace(/[^\r\n]/g, ' '), count = 0;
-  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    const attributes = match[1];
-    const type = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attributes);
-    const kind = (type?.[1] ?? type?.[2] ?? type?.[3] ?? '').toLowerCase();
+  const open = /<script(?=[\t\n\f\r />])/gi;
+  const close = /<\/script(?=[\t\n\f\r />])/gi;
+  const attribute = /[\t\n\f\r ]+([^\t\n\f\r "'<>/=`]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<>=`]+)))?/y;
+  const end = /[\t\n\f\r ]*>/y;
+  const chunks = [];
+  let cursor = 0;
+  while (open.exec(html)) {
+    let kind = '', offset = open.lastIndex;
+    const names = new Set();
+    for (;;) {
+      end.lastIndex = attribute.lastIndex = offset;
+      if (end.test(html)) break;
+      const attr = attribute.exec(html);
+      if (!attr) throw new Error('Unsupported review script attributes.');
+      const name = attr[1].toLowerCase();
+      if (names.has(name)) throw new Error('Unsupported duplicate review script attribute.');
+      names.add(name);
+      if (name === 'type') kind = (attr[2] ?? attr[3] ?? attr[4] ?? '').toLowerCase();
+      offset = attribute.lastIndex;
+    }
+    const start = end.lastIndex;
+    close.lastIndex = start;
+    const closing = close.exec(html);
+    end.lastIndex = close.lastIndex;
+    if (!closing || !end.test(html)) throw new Error('Unsupported or missing review script closing tag.');
+    open.lastIndex = end.lastIndex;
+    if (names.has('src')) throw new Error('External review scripts need explicit local lint coverage.');
     if (kind === 'application/json' || kind === 'application/ld+json') continue;
     if (kind && kind !== 'text/javascript' && kind !== 'application/javascript') {
       throw new Error('Unsupported review script type; update lint coverage explicitly: ' + kind);
     }
-    if (/\bsrc\s*=/i.test(attributes)) throw new Error('External review scripts need explicit local lint coverage.');
-    const start = match.index + match[0].indexOf('>') + 1;
-    masked = masked.slice(0, start) + match[2] + masked.slice(start + match[2].length);
-    count++;
+    chunks.push(html.slice(cursor, start).replace(/[^\r\n]/g, ' '), html.slice(start, closing.index));
+    cursor = closing.index;
   }
-  if (!count) throw new Error('No executable review script found; cannot claim browser lint passed.');
-  return masked;
+  if (!chunks.length) throw new Error('No executable review script found; cannot claim browser lint passed.');
+  chunks.push(html.slice(cursor).replace(/[^\r\n]/g, ' '));
+  return chunks.join('');
 }
 
 export function run(command, args, timeout = 180000) {

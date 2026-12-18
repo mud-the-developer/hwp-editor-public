@@ -14,6 +14,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -48,7 +49,7 @@ TEXT = re.compile(
 )
 DPI = 144
 APPLY_LOCK = ".apply-lock.json"
-RUN_ID = re.compile(r"\d{8}T\d{6}-[a-f0-9]{8}\Z")
+RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}-[a-f0-9]{8}\Z")
 RESULT_POLICY = "apply-result-sha256-v1"
 RESULT_FILE = "result-integrity.json"
 RESULT_ARTIFACTS = (
@@ -251,10 +252,16 @@ def archive(path: Path | BinaryIO) -> dict[str, bytes]:
         return {i.filename: z.read(i) for i in entries}
 
 
-def xml_root(raw: bytes) -> ET.Element:
-    if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+class _DocumentTree(ET.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        # Called before the internal subset, after XML encoding detection.
         raise ValueError("DTD/entity declarations are not supported")
-    return ET.fromstring(raw)
+
+
+def xml_root(raw: bytes) -> ET.Element:
+    parser = ET.XMLParser(target=_DocumentTree())
+    parser.feed(raw)
+    return parser.close()
 
 
 def signature_or_encryption_part(name: str) -> bool:
@@ -1378,18 +1385,70 @@ def validate_comments(payload: dict, manifest: dict) -> dict:
     return payload
 
 
+def _linked(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def unlinked_path(path: Path) -> Path:
+    """Check lexical ancestors first, including Windows junctions and broken links."""
+    if ".." in path.parts:
+        raise ValueError("Parent traversal is not allowed")
+    path = path.absolute()
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            break
+        if _linked(info):
+            raise ValueError("Linked workspace paths are not allowed")
+    return path
+
+
+def owned_directory(parent: Path, identifier: str, pattern: re.Pattern[str]) -> Path:
+    """Select an existing local entry; never use a request value as a path component."""
+    if not isinstance(identifier, str) or not pattern.fullmatch(identifier):
+        raise ValueError("Invalid workspace identifier")
+    for entry in unlinked_path(parent).iterdir():
+        if entry.name == identifier:
+            info = entry.lstat()
+            if not _linked(info) and stat.S_ISDIR(info.st_mode):
+                return entry
+            break
+    raise ValueError("Unknown or unsafe workspace directory")
+
+
+def regular_artifact(path: Path) -> os.stat_result:
+    """Fixed child of a checked directory; never follow a final link."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError("Incomplete or unsafe comparison artifact") from exc
+    if _linked(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("Incomplete or unsafe comparison artifact")
+    return info
+
+
+def _read_metadata(path: Path, limit: int):
+    size = regular_artifact(path).st_size
+    if size > limit:
+        raise ValueError("Oversized workspace metadata")
+    with path.open("rb") as stream:
+        raw = stream.read(size + 1)
+    if len(raw) != size:
+        raise ValueError("Workspace metadata changed during read")
+    return parse_json(raw.decode("utf-8"))
+
+
 def result_artifact_hashes(directory: Path) -> dict:
     """Fixed basenames only; no paths supplied by documents/reports."""
+    directory = unlinked_path(directory)
     hashes = {}
     for name in RESULT_ARTIFACTS + RESULT_OPTIONAL_ARTIFACTS:
         path = directory / name
-        if (
-            path.is_symlink()
-            or path.exists()
-            and (not path.is_file() or path.resolve().parent != directory.resolve())
-        ):
-            raise ValueError("Unsafe result artifact: " + name)
-        if path.is_file():
+        if os.path.lexists(path):
+            regular_artifact(path)
             hashes[name] = file_hash(path)
     return hashes
 
@@ -1472,25 +1531,22 @@ def inspect_result(
         "bound_metadata": False,
         "issues": [],
     }
-    binding = directory / RESULT_FILE
     if isinstance(report, dict) and report.get("status") == "in_progress":
         state["state"] = "in_progress"
         return state
-    if not binding.exists() and not binding.is_symlink():
-        state["state"] = (
-            "unbound_legacy"
-            if report is None or "result_binding_policy" not in report
-            else "missing"
-        )
-        return state
     try:
-        if (
-            binding.is_symlink()
-            or not binding.is_file()
-            or binding.stat().st_size > 16384
-        ):
+        directory = unlinked_path(directory)
+        binding = directory / RESULT_FILE
+        try:
+            binding.lstat()
+        except FileNotFoundError:
+            state["state"] = (
+                "unbound_legacy"
+                if report is None or "result_binding_policy" not in report
+                else "missing"
+            )
             return state
-        data = read_json(binding)
+        data = _read_metadata(binding, 16384)
         if (
             not isinstance(data, dict)
             or set(data)
@@ -1530,18 +1586,19 @@ def inspect_result(
         state["state"] = "mismatch"
         for name in RESULT_ARTIFACTS + RESULT_OPTIONAL_ARTIFACTS:
             path = directory / name
-            present = path.exists() or path.is_symlink()
             if name not in hashes:
-                if present:
+                if os.path.lexists(path):
                     state["issues"].append(
                         {"code": "unexpected_artifact", "artifact": name}
                     )
-            elif (
-                path.is_symlink()
-                or not path.is_file()
-                or path.resolve().parent != directory.resolve()
-                or file_hash(path) != hashes[name]
-            ):
+                continue
+            try:
+                regular_artifact(path)
+            except ValueError:
+                changed = True
+            else:
+                changed = file_hash(path) != hashes[name]
+            if changed:
                 state["issues"].append(
                     {"code": "artifact_changed_or_missing", "artifact": name}
                 )
@@ -1564,16 +1621,10 @@ def inspect_result(
 
 
 def result_json(directory: Path, name: str) -> dict | None:
-    path = directory / name
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]+\.json", name):
+        return None
     try:
-        if (
-            path.is_symlink()
-            or not path.is_file()
-            or path.resolve().parent != directory.resolve()
-            or path.stat().st_size > 1024 * 1024
-        ):
-            return None
-        data = read_json(path)
+        data = _read_metadata(unlinked_path(directory) / name, 1024 * 1024)
         return data if isinstance(data, dict) else None
     except (OSError, ValueError, TypeError):
         return None
@@ -1581,20 +1632,12 @@ def result_json(directory: Path, name: str) -> dict | None:
 
 def review_version(workspace: Path, manifest: dict, run_id: str) -> tuple[Path, dict]:
     """Read-only comparison artifacts; never follow paths from a verification report."""
-    if not re.fullmatch(r"\d{8}T\d{6}-[a-f0-9]{8}", run_id):
-        raise ValueError("Invalid result id")
-    root = (workspace / "runs").resolve()
-    directory = (root / run_id).resolve()
-    if (
-        root.parent != workspace.resolve()
-        or directory.parent != root
-        or directory.name != run_id
-    ):
-        raise ValueError("Result path escapes the review workspace")
-    for name in ["plan.json", "verification.json", "candidate.pdf"]:
-        path = directory / name
-        if not path.is_file() or path.resolve().parent != directory:
-            raise ValueError("Incomplete or unsafe comparison artifact")
+    directory = owned_directory(workspace / "runs", run_id, RUN_ID)
+    return _review_directory(directory, manifest)
+
+
+def _review_directory(directory: Path, manifest: dict) -> tuple[Path, dict]:
+    regular_artifact(directory / "candidate.pdf")
     plan = result_json(directory, "plan.json")
     if (
         not isinstance(plan, dict)
@@ -1638,7 +1681,7 @@ def review_version(workspace: Path, manifest: dict, run_id: str) -> tuple[Path, 
         and integrity["state"] == "verified"
     ):
         for kind, name in DOWNLOAD_FILES.items():
-            size = (directory / name).stat().st_size
+            size = regular_artifact(directory / name).st_size
             if 0 < size <= DOWNLOAD_LIMIT:
                 downloads[kind] = {
                     "sha256": integrity["artifact_sha256"][name],
@@ -1646,7 +1689,7 @@ def review_version(workspace: Path, manifest: dict, run_id: str) -> tuple[Path, 
                 }
     return directory, {
         "downloads": downloads,
-        "id": run_id,
+        "id": directory.name,
         "status": report["status"],
         "artifact_integrity": integrity["state"],
         "before_pages": before_pages,
@@ -1658,11 +1701,11 @@ def review_version(workspace: Path, manifest: dict, run_id: str) -> tuple[Path, 
 
 def result_download(workspace: Path, run_id: str, kind: str) -> tuple[bytes, str]:
     """Snapshot ONLY an integrity-bound passed result. No export, repair or consent."""
-    from hwp_text_apply import real_path
-
-    if kind not in DOWNLOAD_FILES:
+    if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+        raise ValueError("Invalid result id")
+    if not isinstance(kind, str) or kind not in DOWNLOAD_FILES:
         raise ValueError("Unsupported result file kind")
-    workspace = real_path(workspace).resolve(strict=True)
+    workspace = unlinked_path(workspace).resolve(strict=True)
     manifest = verify_baseline(workspace)
     directory, version = review_version(workspace, manifest, run_id)
     info = version["downloads"].get(kind)
@@ -1670,7 +1713,8 @@ def result_download(workspace: Path, run_id: str, kind: str) -> tuple[bytes, str
         raise ValueError(
             "검증된 내려받기 결과가 아닙니다. 실패/과거 미확인/빈 파일/128 MiB 초과는 차단합니다."
         )
-    path = real_path(directory / DOWNLOAD_FILES[kind])
+    path = unlinked_path(directory / DOWNLOAD_FILES[kind])
+    regular_artifact(path)
     with path.open("rb") as stream:
         blob = stream.read(DOWNLOAD_LIMIT + 1)
     if (
@@ -1689,14 +1733,26 @@ def result_download(workspace: Path, run_id: str, kind: str) -> tuple[bytes, str
     return blob, info["sha256"]
 
 
-def review_versions(workspace: Path, manifest: dict) -> list[dict]:
-    root = workspace / "runs"
+def _recent_runs(workspace: Path):
+    root = unlinked_path(workspace / "runs")
     if not root.is_dir():
-        return []
-    results = []
-    for directory in sorted(root.iterdir(), key=lambda p: p.name, reverse=True)[:50]:
+        return
+    for entry in sorted(root.iterdir(), key=lambda p: p.name, reverse=True)[:50]:
+        if not RUN_ID.fullmatch(entry.name):
+            continue
         try:
-            _, metadata = review_version(workspace, manifest, directory.name)
+            info = entry.lstat()
+        except FileNotFoundError:
+            continue
+        if not _linked(info) and stat.S_ISDIR(info.st_mode):
+            yield entry
+
+
+def review_versions(workspace: Path, manifest: dict) -> list[dict]:
+    results = []
+    for directory in _recent_runs(workspace):
+        try:
+            _, metadata = _review_directory(directory, manifest)
             results.append(metadata)
         except (ValueError, TypeError, OSError, json.JSONDecodeError, RuntimeError):
             continue
@@ -1705,17 +1761,9 @@ def review_versions(workspace: Path, manifest: dict) -> list[dict]:
 
 def review_attempts(workspace: Path, manifest: dict) -> list[dict]:
     """Read-only status even when a gate stopped before a reopened candidate PDF."""
-    root = (workspace / "runs").resolve()
-    if not root.is_dir() or root.parent != workspace.resolve():
-        return []
     results = []
-    for path in sorted(root.iterdir(), key=lambda p: p.name, reverse=True)[:50]:
+    for directory in _recent_runs(workspace):
         try:
-            if not re.fullmatch(r"\d{8}T\d{6}-[a-f0-9]{8}", path.name):
-                continue
-            directory = path.resolve()
-            if directory.parent != root or directory.name != path.name:
-                continue
             plan, report = (
                 result_json(directory, "plan.json"),
                 result_json(directory, "verification.json"),
@@ -1731,7 +1779,7 @@ def review_attempts(workspace: Path, manifest: dict) -> list[dict]:
             if integrity["state"] in RESULT_BAD_STATES:
                 results.append(
                     {
-                        "id": path.name,
+                        "id": directory.name,
                         "status": "blocked",
                         "plan_sha256": integrity["plan_sha256"],
                         "error": "Result artifact integrity is not confirmed; preview blocked. No automatic reseal/retry.",
@@ -1756,9 +1804,8 @@ def review_attempts(workspace: Path, manifest: dict) -> list[dict]:
             ):
                 continue
             if report["status"] == "checks_passed_needs_human_visual_review":
-                review_version(
-                    workspace, manifest, path.name
-                )  # A missing reopened PDF cannot look like success.
+                # A missing reopened PDF cannot look like success.
+                _review_directory(directory, manifest)
             stages = {
                 "input_preparation",
                 "native_edit_export",
@@ -1774,7 +1821,7 @@ def review_attempts(workspace: Path, manifest: dict) -> list[dict]:
             stage = report.get("stage")
             results.append(
                 {
-                    "id": path.name,
+                    "id": directory.name,
                     "status": report["status"],
                     "plan_sha256": plan_hash(plan),
                     "error": str(report.get("error", ""))[:500],
@@ -1914,6 +1961,7 @@ def create_review_server(
     No document conversion, approval, or apply occurs at construction. The desktop
     shell and CLI share the SAME handler, token, origin, revision and approval gates.
     """
+    workspace = unlinked_path(workspace)
     if document_project and (not template_review or report_binding is not None):
         raise ValueError("Document projects use their own pinned report root")
     if report_binding is not None and not template_review:
@@ -2003,6 +2051,18 @@ def create_review_server(
                         "utf-8"
                     )
                 )
+                if extra:
+                    for key, value in extra.items():
+                        if key == "Content-Disposition":
+                            if not re.fullmatch(
+                                r'attachment; filename="(?:report-(?:source|draft)|document-[12]-template-review)\.hwpx"',
+                                value,
+                            ):
+                                raise ValueError("Invalid template attachment")
+                        elif key not in {"X-Image-Sha256", "X-Artifact-Sha256"} or not re.fullmatch(
+                            r"[a-f0-9]{64}", value
+                        ):
+                            raise ValueError("Invalid template digest header")
                 self.send_response(code)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(blob)))
@@ -2020,24 +2080,18 @@ def create_review_server(
 
             def persist_authority(self, path, record):
                 """Only this existing local UI persists task/acceptance authority."""
-                path = Path(path).absolute()
-                if not path.is_relative_to(workspace):
+                if ".." in path.parts or not path.is_relative_to(workspace):
                     raise ValueError("Authority record escaped the owned workspace")
-                for part in (path, *path.parents):
-                    if part.is_symlink() or (
-                        hasattr(part, "is_junction") and part.is_junction()
-                    ):
-                        raise ValueError("Linked authority paths are not allowed")
+                path = unlinked_path(path)
                 blob = json.dumps(
                     record, ensure_ascii=False, allow_nan=False, indent=2
                 ).encode("utf-8")
-                if path.exists():
-                    if not path.is_file() or path.stat().st_nlink != 1 or path.stat().st_size > 64 * 1024 * 1024:
-                        raise ValueError("Invalid existing authority record")
-                    if parse_json(path.read_bytes()) != record:
+                if os.path.lexists(path):
+                    if _read_metadata(path, 64 * 1024 * 1024) != record:
                         raise ValueError("Existing authority differs; preserve it")
                     return
-                path.parent.mkdir(parents=True, exist_ok=True)
+                path.parent.mkdir(exist_ok=True)
+                unlinked_path(path.parent)
                 with path.open("xb") as stream:
                     stream.write(blob)
 
@@ -2067,10 +2121,7 @@ def create_review_server(
                                  "X-Artifact-Sha256": item["sha256"]},
                             )
                         elif match := re.fullmatch(r"/api/report-artifact/([A-Za-z0-9_-]{1,100})", self.path):
-                            item = report_control.candidate(match[1])
-                            blob = Path(item["path"]).read_bytes()
-                            if digest(blob) != item["sha256"]:
-                                raise ValueError("Selected report bytes changed")
+                            item, blob = report_control.download(match[1])
                             self.reply(
                                 200, blob, "application/octet-stream",
                                 {"Content-Disposition": 'attachment; filename="report-draft.hwpx"',
@@ -2357,8 +2408,22 @@ def create_review_server(
             body,
             content_type="application/json; charset=utf-8",
             *,
-            headers=None,
+            artifact_sha256=None,
+            result_name=None,
         ):
+            if artifact_sha256 is not None and (
+                not isinstance(artifact_sha256, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", artifact_sha256)
+            ):
+                raise ValueError("Invalid attachment digest")
+            if result_name is not None and (
+                artifact_sha256 is None
+                or not isinstance(result_name, str)
+                or not re.fullmatch(
+                    r"검토용-[0-9]{8}T[0-9]{6}-[a-f0-9]{8}\.(?:hwp|pdf)", result_name
+                )
+            ):
+                raise ValueError("Invalid result filename")
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode()
             elif isinstance(body, str):
@@ -2371,9 +2436,20 @@ def create_review_server(
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             )
-            if headers is not None:
-                for name, value in headers.items():
-                    self.send_header(name, value)
+            if artifact_sha256 is not None:
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("X-Artifact-Sha256", artifact_sha256)
+                if result_name is None:
+                    self.send_header(
+                        "Content-Disposition",
+                        f'attachment; filename="evidence-{artifact_sha256}.bin"',
+                    )
+                else:
+                    self.send_header(
+                        "Content-Disposition",
+                        "attachment; filename*=UTF-8''" + urllib.parse.quote(result_name, safe=""),
+                    )
+                    self.send_header("ETag", f'"{artifact_sha256}"')
             self.end_headers()
             self.wfile.write(body)
 
@@ -2589,13 +2665,7 @@ def create_review_server(
                         200,
                         blob,
                         "application/octet-stream",
-                        headers={
-                            "Content-Disposition": 'attachment; filename="evidence-'
-                            + sha
-                            + '.bin"',
-                            "X-Artifact-Sha256": sha,
-                            "Content-Length": str(len(blob)),
-                        },
+                        artifact_sha256=sha,
                     )
                 elif route == "/api/session-history":
                     import importlib
@@ -2665,14 +2735,14 @@ def create_review_server(
                     directory, _ = review_version(workspace, manifest, run_id)
                     number = int(filename.split(".")[0])
                     dpi = int(params.get("dpi", ["100"])[0])
-                    pdf = directory / "candidate.pdf"
+                    pdf = regular_artifact(directory / "candidate.pdf")
                     key = (
-                        run_id,
+                        directory.name,
                         side,
                         number,
                         dpi,
-                        pdf.stat().st_mtime_ns,
-                        pdf.stat().st_size,
+                        pdf.st_mtime_ns,
+                        pdf.st_size,
                     )
                     if key not in preview_cache:
                         preview_cache[key] = comparison_image(
@@ -2698,20 +2768,14 @@ def create_review_server(
                         return
                     _, _, run_id, kind = route.split("/")
                     blob, sha = result_download(workspace, run_id, kind)
-                    filename = urllib.parse.quote(f"검토용-{run_id}.{kind}", safe="")
                     self.reply(
                         200,
                         blob,
                         "application/pdf"
                         if kind == "pdf"
                         else "application/octet-stream",
-                        headers={
-                            "Content-Disposition": "attachment; filename*=UTF-8''"
-                            + filename,
-                            "Content-Length": str(len(blob)),
-                            "X-Artifact-Sha256": sha,
-                            "ETag": '"' + sha + '"',
-                        },
+                        artifact_sha256=sha,
+                        result_name=f"검토용-{run_id}.{kind}",
                     )
                 elif route == "/api/search":
                     query = params.get("q", [""])[0]
@@ -3209,8 +3273,10 @@ def create_report_document_server(root: Path, port: int = 0):
 def serve_template_review(
     workspace: Path, port: int, open_browser: bool, *, report_binding: str | None = None
 ):
+    # Both CLI entry points accept a user-selected relative workspace. Resolve
+    # it here, never when handling a client-supplied artifact identifier.
     server = create_template_review_server(
-        workspace, port, report_binding=report_binding
+        workspace.resolve(strict=True), port, report_binding=report_binding
     )
     url = f"http://127.0.0.1:{server.server_port}"
     print(

@@ -435,7 +435,11 @@ def _canonical(data):
                       separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-def _document(root):
+def _document(root, *, previous_version=None):
+    if previous_version is not None and (
+        not isinstance(previous_version, str) or not _VERSION_ID.fullmatch(previous_version)
+    ):
+        raise ValueError("수정본 식별자가 올바르지 않습니다.")
     root = _unlinked(Path(root).absolute())
     marker, raw = _read_json(root / PROJECT_FILE, _META_LIMIT)
     if set(marker) != {"contract", "name", "created_at", "source", "source_sha256",
@@ -443,9 +447,14 @@ def _document(root):
         raise ValueError("이전 작업은 보존됩니다. 새 문서 작업 권한으로 사용할 수 없습니다.")
     if marker["runtime_identity"] != harness.runtime.identity():
         raise ValueError("실행 환경/장치/사용자 또는 소스 규칙이 변경되었습니다.")
-    original = _capture(Path(marker["source"]), _DOCUMENT_LIMIT)
+    if (not isinstance(marker["source"], str)
+            or Path(marker["source"]).suffix.lower() != ".hwpx"
+            or not isinstance(marker["source_sha256"], str)
+            or not _HASH.fullmatch(marker["source_sha256"])):
+        raise ValueError("원본 HWPX 파일과 해시 기록을 확인하세요.")
     snapshot = _capture(root / "source.hwpx", _DOCUMENT_LIMIT)
-    if _digest(original) != marker["source_sha256"] or original != snapshot:
+    if (_digest(snapshot) != marker["source_sha256"]
+            or _capture(Path(marker["source"]), _DOCUMENT_LIMIT) != snapshot):
         raise ValueError("원본 또는 보관한 원본 바이트가 변경되었습니다.")
     draft.parts_from(snapshot)
     return root, marker, raw, snapshot
@@ -541,10 +550,14 @@ def sections(root):
     return result
 
 
-def _task_directory(root, request_id):
+def _task_document(root, request_id):
     if not isinstance(request_id, str) or not _TASK_ID.fullmatch(request_id):
         raise ValueError("초안 요청 식별자가 올바르지 않습니다.")
-    return _unlinked(root / "tasks" / request_id)
+    return _document(root)
+
+
+def version_directory(root, version_id):
+    return review.owned_directory(Path(root) / "versions", version_id, _VERSION_ID)
 
 
 def _task_records(root):
@@ -564,8 +577,8 @@ def _task_records(root):
 def _source_for(root, marker, original, previous_version):
     if previous_version is None:
         return original, None
-    item = candidate(root, previous_version)
-    return _capture(Path(item["path"]), _DOCUMENT_LIMIT), item
+    item, blob = candidate_snapshot(root, previous_version)
+    return blob, item
 
 
 def memo_target(root, previous_version, sha256, section_index, paragraph_index):
@@ -576,7 +589,7 @@ def memo_target(root, previous_version, sha256, section_index, paragraph_index):
         or type(paragraph_index) is not int or not 0 <= paragraph_index < 100000
     ):
         raise ValueError("현재 문서의 정확한 메모 위치를 확인하세요.")
-    root, marker, _, original = _document(root)
+    root, marker, _, original = _document(root, previous_version=previous_version)
     source, previous = _source_for(root, marker, original, previous_version)
     if _digest(source) != sha256:
         raise ValueError("메모의 기준 문서가 바뀌었습니다. 현재 쪽에서 다시 선택하세요.")
@@ -658,7 +671,7 @@ def _text_body(raw, bounds, *, allow_empty_run=False):
 
 def preview_request(root, instruction, material_paths=(), selection_ids=(), previous_version=None):
     """Pure captured model context and separate exact local authority binding."""
-    root, marker, marker_raw, original = _document(root)
+    root, marker, marker_raw, original = _document(root, previous_version=previous_version)
     instruction = harness.text(instruction, 16000)
     previous_grants = _task_records(root)
     if not selection_ids:
@@ -750,8 +763,9 @@ def request_record(root, preview):
     """Return UI-only exclusive-write destination/data; never persist permission."""
     root, _, _, _ = _document(root)
     preview = _validate_preview(root, preview)
-    directory = _task_directory(root, preview["request"]["request_id"])
-    path = directory / "draft-permission.json"
+    # _validate_preview rebuilt this identity from the captured local inputs.
+    directory = root / "tasks" / preview["request"]["request_id"]
+    path = _unlinked(directory / "draft-permission.json")
     record = {
         "contract": PERMISSION, "granted_via": "local-review-ui",
         "authority": "create_unapproved_candidate_only",
@@ -770,7 +784,7 @@ def request_record(root, preview):
 
 
 def _grant(root, request_id):
-    directory = _task_directory(root, request_id)
+    directory = review.owned_directory(root / "tasks", request_id, _TASK_ID)
     path = directory / "draft-permission.json"
     record, raw = _read_json(path, _REQUEST_LIMIT)
     if set(record) != {"contract", "granted_via", "authority", "runtime_sha256", "preview", "created_at"}:
@@ -833,11 +847,11 @@ def generate(root, request_id, proposal):
     """Exactly one UI-authorized unapproved candidate; failures never retry."""
     import hwp_report_writer as writer
 
-    root, marker, _, original = _document(root)
+    root, marker, _, original = _task_document(root, request_id)
     directory, grant, grant_raw = _grant(root, request_id)
     validated = writer.validate_proposal(grant["preview"]["request"], proposal)
     proposal_raw = _json_bytes(validated, _REQUEST_LIMIT)
-    version_id = "v-" + request_id[2:]
+    version_id = "v-" + directory.name[2:]
     result_path = directory / "result.json"
     if _present(result_path):
         result, _ = _read_json(result_path, _REQUEST_LIMIT)
@@ -897,7 +911,7 @@ def generate(root, request_id, proposal):
         target = [binding["target_range"][0],
                   binding["target_range"][0] + len(validated["jobs"][0]["paragraphs"])]
         _validate_revision(original, blob, binding["original_bounds"], target)
-        version_dir = root / "versions" / version_id
+        version_dir = _unlinked(root / "versions" / version_id)
         version_dir.mkdir(exist_ok=False)
         _write_new(version_dir / "draft.hwpx", blob)
         version = {
@@ -942,17 +956,30 @@ def _validate_revision(original, blob, original_bounds, target):
 
 
 def candidate(root, version_id):
-    """Verify exact owned bytes, task, result and locked original on every read."""
+    item, _ = candidate_snapshot(root, version_id)
+    return item
+
+
+def candidate_snapshot(root, version_id):
+    """Return the exact bounded bytes checked against the task, result and original."""
+    directory = version_directory(root, version_id)
     root, marker, _, original = _document(root)
-    if not isinstance(version_id, str) or not _VERSION_ID.fullmatch(version_id):
-        raise ValueError("수정본 식별자가 올바르지 않습니다.")
-    directory = _unlinked(root / "versions" / version_id)
     version, version_raw = _read_json(directory / "version.json", _REQUEST_LIMIT)
     required = {"contract", "version_id", "request_id", "previous_version", "sha256",
                 "selection_ids", "original_bounds", "target_range", "summary", "kind",
                 "grant_sha256", "proposal_sha256", "run_binding", "created_at"}
-    if set(version) != required or version["contract"] != "hwp-report-version-v1" or version["version_id"] != version_id:
+    if (set(version) != required or version["contract"] != "hwp-report-version-v1"
+            or version["version_id"] != directory.name):
         raise ValueError("수정본 메타데이터가 올바르지 않습니다.")
+    if version["kind"] == "generated":
+        if version["request_id"] != "r-" + directory.name[2:]:
+            raise ValueError("수정본의 초안 요청이 변경되었습니다.")
+    elif version["kind"] == "external":
+        expected = "v-" + _digest(_canonical([version["previous_version"], version["sha256"]]))[:32]
+        if version["request_id"] is not None or directory.name != expected:
+            raise ValueError("외부 수정본의 기준 버전 결합이 변경되었습니다.")
+    else:
+        raise ValueError("알 수 없는 수정본 종류입니다.")
     path = directory / "draft.hwpx"
     blob = _capture(path, _DOCUMENT_LIMIT)
     if _digest(blob) != version["sha256"]:
@@ -980,20 +1007,18 @@ def candidate(root, version_id):
         if not observed["gate_passed"] or len(observed["outputs"]) != 1 or observed["outputs"][0]["sha256"] != version["sha256"]:
             raise ValueError("기존 실행 결과의 무결성 검증이 실패했습니다.")
         before_text = grant["preview"]["request"]["jobs"][0]["paragraphs"]
-    elif version["kind"] == "external":
-        base = candidate(root, version["previous_version"])
+    else:
+        base, base_blob = candidate_snapshot(root, version["previous_version"])
         if base["selection_ids"] != version["selection_ids"]:
             raise ValueError("외부 수정본 범위가 기준 버전과 달라졌습니다.")
-        _validate_external(_capture(Path(base["path"]), _DOCUMENT_LIMIT), blob, base["target_range"])
+        _validate_external(base_blob, blob, base["target_range"])
         before_text = base["text"]
-    else:
-        raise ValueError("알 수 없는 수정본 종류입니다.")
     text = draft.texts(draft.selected(_body(blob), [version["target_range"]]))
     return {
-        **version, "path": str(path), "accepted": _accepted(directory, version, version_raw),
-        "text": text,
+        **version, "version_id": directory.name, "path": str(path),
+        "accepted": _accepted(directory, version, version_raw), "text": text,
         "comparison": [{"before": "\n\n".join(before_text), "after": "\n\n".join(text)}],
-    }
+    }, blob
 
 
 def _accepted(directory, version, version_raw):
@@ -1016,7 +1041,7 @@ def acceptance_record(root, version_id, expected_sha256):
     item = candidate(root, version_id)
     if expected_sha256 != item["sha256"]:
         raise ValueError("확인한 수정본 바이트가 현재 파일과 일치하지 않습니다.")
-    directory = Path(item["path"]).parent
+    directory = version_directory(root, item["version_id"])
     return directory / "acceptance.json", {
         "contract": ACCEPTANCE, "accepted_via": "local-review-ui",
         "version_id": version_id, "sha256": item["sha256"],
@@ -1027,8 +1052,8 @@ def acceptance_record(root, version_id, expected_sha256):
 
 def import_revision(root, path, base_version):
     """Return the exact verified imported/reused artifact, never a guessed latest."""
+    base, base_blob = candidate_snapshot(root, base_version)
     root, _, _, original = _document(root)
-    base = candidate(root, base_version)
     path = _unlinked(Path(path).absolute())
     if path.suffix.lower() != ".hwpx":
         raise ValueError("명시적으로 수정된 HWPX 파일을 선택하세요.")
@@ -1042,9 +1067,9 @@ def import_revision(root, path, base_version):
     # External editing cannot alter objects or styles inherited from the base.
     # The existing strict text revision validator permits text only, and checks
     # locked binary/header/package members plus native object/control identity.
-    _validate_external(_capture(Path(base["path"]), _DOCUMENT_LIMIT), blob, base["target_range"])
-    version_id = "v-" + _digest(_canonical([base_version, sha256]))[:32]
-    directory = root / "versions" / version_id
+    _validate_external(base_blob, blob, base["target_range"])
+    version_id = "v-" + _digest(_canonical([base["version_id"], sha256]))[:32]
+    directory = _unlinked(root / "versions" / version_id)
     if _present(directory):
         return candidate(root, version_id)
     directory.mkdir(exist_ok=False)
@@ -1121,7 +1146,7 @@ def _inspect_document(root):
 
 def begin_request(root, request_id):
     """Persist the one allowed model-send boundary before any provider call."""
-    root, _, _, _ = _document(root)
+    root, _, _, _ = _task_document(root, request_id)
     directory, grant, grant_raw = _grant(root, request_id)
     for filename, state in (("result.json", "generated"), ("failed.json", "failed_preserved"),
                             ("execution.json", "execution_recorded"), ("model-start.json", "model_running")):
@@ -1143,7 +1168,7 @@ def begin_request(root, request_id):
 
 def fail_request(root, request_id, error):
     """Preserve the first surfaced model/controller failure; never grant/retry."""
-    root, _, _, _ = _document(root)
+    root, _, _, _ = _task_document(root, request_id)
     directory, _, _ = _grant(root, request_id)
     if _present(directory / "result.json"):
         return inspect(root)
@@ -1172,6 +1197,6 @@ def _validate_external(before, after, bounds):
 
 def request_preview(root, request_id):
     """Read only the validated retained request/scope, never raw authority files."""
-    root, _, _, _ = _document(root)
+    root, _, _, _ = _task_document(root, request_id)
     _, grant, _ = _grant(root, request_id)
     return deepcopy(grant["preview"])
